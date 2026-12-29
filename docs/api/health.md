@@ -41,7 +41,7 @@ Same shape as above with `"status": "error"` and affected dependencies showing `
 
 | Dependency | What is checked | Possible values |
 |------------|-----------------|-----------------|
-| `database` | MongoDB ping | `ok`, `error` |
+| `database` | PostgreSQL ping | `ok`, `error` |
 | `pnv` | HEAD request to `PNV_BASE_URL` (5s timeout) | `ok`, `error`, `misconfigured` |
 | `metakocka` | POST to warehouse stock endpoint with `limit=1` (5s timeout) | `ok`, `error`, `misconfigured` |
 

@@ -5,7 +5,8 @@ const dotenv = require('dotenv');
 const path = require('path');
 dotenv.config({ path: path.join(process.cwd(), '.env') });
 
-const { connectToDb, getDb } = require('../src/services/db/mongo.service');
+const { sql } = require('../src/db');
+const tables = require('../src/db/tables');
 const { getValidAccessToken } = require('../src/services/shopify/shopifyToken.service');
 const { graphqlRequest } = require('../src/services/shopify/shopifyGraphql.service');
 
@@ -16,9 +17,7 @@ const MEDIA_Q = `query($id: ID!) { product(id: $id) {
 } }`;
 
 (async () => {
-    await connectToDb();
-    const db = getDb();
-    const conns = await db.collection('shopify_connections').find({}).toArray();
+    const conns = await tables.shopify_connections.find();
     for (const c of conns) {
         console.log(`\n=== connection ${c._id} shop=${c.shopDomain} status=${c.status}`);
         console.log('  ownership =', c.config?.ownership, '| syncImages =', c.config?.syncImages, '| syncNewProducts =', c.config?.syncNewProducts);
@@ -26,9 +25,8 @@ const MEDIA_Q = `query($id: ID!) { product(id: $id) {
     const conn = conns.find((c) => c.status === 'active');
     if (!conn) { console.log('no active connection'); process.exit(0); }
 
-    const filter = { connectionId: conn._id };
-    if (process.argv[2]) filter.parentCode = process.argv[2];
-    const rows = await db.collection('shopify_product_map').find(filter).limit(500).toArray();
+    const onlyParent = process.argv[2] ? sql`AND parent_code = ${process.argv[2]}` : sql``;
+    const rows = await tables.shopify_product_map.find(sql`connection_id = ${conn._id} ${onlyParent}`, { limit: 500 });
     console.log(`\nmap rows (${rows.length}):`);
     const byProduct = new Map();
     for (const r of rows) {
@@ -46,8 +44,8 @@ const MEDIA_Q = `query($id: ID!) { product(id: $id) {
         console.log(`\n-- ${row.parentCode} "${p.title}" (${pid}) imageHash=${row.imageHash}`);
         for (const m of p.media.nodes) console.log(`   media ${m.id} [${m.status}] alt="${m.alt}"`);
         for (const v of p.variants.nodes) console.log(`   variant ${v.sku}: media=[${v.media.nodes.map((m) => m.id).join(', ')}]`);
-        const prod = await db.collection('products').findOne({ code: row.parentCode }) ||
-                     await db.collection('external_products').findOne({ code: row.parentCode });
+        const prod = await tables.products.findOne(sql`code = ${row.parentCode}`) ||
+                     await tables.external_products.findOne(sql`code = ${row.parentCode}`);
         if (prod) {
             const vimgs = (prod.child_products || []).flatMap((v) => v.images || []);
             const desired = [...new Set([...(prod.images || []), ...vimgs])].filter(Boolean);

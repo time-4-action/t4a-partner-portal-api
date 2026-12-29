@@ -97,10 +97,10 @@ as they are.
 ## Smoke test
 
 ```bash
-MONGO_URI=mongodb://localhost:27099 MONGO_DB_NAME=sources_ai_smoke node scripts/sources-api-ai-smoke.js
+DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-ai-smoke.js
 ```
 
-Boots the app in-process against a throwaway MongoDB with a fake model, and
+Boots the app in-process against a throwaway PostgreSQL with a fake model, and
 checks the key and shop binding, the request checks, that the supplier data
 of the store's own feed (and not another feed's) reaches the prompt, that
 the Shopify id does not, the usage log, and every answer the client must

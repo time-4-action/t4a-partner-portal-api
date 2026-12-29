@@ -201,7 +201,8 @@ See [Health Check API](api/health.md) for details on status values and troublesh
 ## Production on t4a (since 2026-11-06)
 
 Production moved from t2 to t4a (Hetzner, `77.42.42.60`; time-4-action/t4a-infra, `servers/t4a`), together with
-the other apps on the shared `t4a` MongoDB database (t4a-partner-portal-api, t4a-admin, t4a-chat-ui, t4a-mcp).
+the other apps that shared the `t4a` MongoDB database (t4a-partner-portal-api, t4a-admin, t4a-chat-ui, t4a-mcp). Since then
+this service has a PostgreSQL database of its own; the one-time copy is described in `scripts/mongo-migration/README.md`.
 Where this document says `/data/stack/apps/time-4-action/export/api` or nginx, that was t2.
 
 - `/srv/export-api` (owned by `deploy`) holds `docker-compose.yaml` (= `deploy/docker-compose.t4a.yaml` in this repo: Traefik labels,

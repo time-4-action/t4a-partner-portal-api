@@ -3,11 +3,11 @@
 Recorded replies of the real `/api/v1` routes, the shared evidence that this API and Recharge Hub agree
 (`recharge-hub/tests/fixtures/export-portal/` holds the copy it parses in its tests).
 
-Regenerate (needs a throwaway MongoDB; nothing reaches Shopify, MetaKocka, PNV or Anthropic, they are stubbed):
+Regenerate (needs a throwaway PostgreSQL; nothing reaches Shopify, MetaKocka, PNV or Anthropic, they are stubbed):
 
 ```
-MONGO_URI=mongodb://localhost:27099 node scripts/sources-api-smoke.js --record
-MONGO_URI=mongodb://localhost:27099 node scripts/sources-api-ai-smoke.js --record
+DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-smoke.js --record
+DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-ai-smoke.js --record
 ```
 
 Bodies only, anonymised by `scripts/lib/fixtureRecorder.js` (ids and timestamps become placeholders). A refusal's

@@ -1,20 +1,19 @@
 /**
  * Sources API AI autofill smoke test (docs/sources-api-ai.md).
  *
- * Boots the Express app in-process against a throwaway MongoDB, seeds one connected store with a
+ * Boots the Express app in-process against a throwaway PostgreSQL, seeds one connected store with a
  * key, one product the portal created (a feed row plus its `shopify_product_map` row), and stands
  * a fake in for the model. Walks both endpoints the way Recharge Hub calls them: the key and shop
  * binding, request checks, the supplier facts reaching the prompt, and every answer the caller
  * must never receive (a category it did not send, an option code it did not offer, a variant the
  * product does not have, a duplicate).
  *
- *   MONGO_URI=mongodb://localhost:27099 MONGO_DB_NAME=sources_ai_smoke node scripts/sources-api-ai-smoke.js
+ *   DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-ai-smoke.js
  *
  * Exits non-zero on the first failed expectation.
  */
 process.env.NODE_ENV = 'test';
-process.env.MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27099';
-process.env.MONGO_DB_NAME = process.env.MONGO_DB_NAME || 'sources_ai_smoke';
+process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres:test@localhost:55499/postgres';
 process.env.SHOPIFY_TOKEN_ENC_KEY = process.env.SHOPIFY_TOKEN_ENC_KEY || 'a'.repeat(64);
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test';
 process.env.PRODUCTS_DOWNLOAD_SCHEDULE = process.env.PRODUCTS_DOWNLOAD_SCHEDULE || '';
@@ -30,7 +29,8 @@ const assert = require('node:assert/strict');
 const rec = require('./lib/fixtureRecorder');
 
 const { app } = require('../src/app');
-const { connectToDb, getDb } = require('../src/services/db/mongo.service');
+const tables = require('../src/db/tables');
+const { reset } = require('./lib/throwawayDb');
 const connectionService = require('../src/services/shopify/shopifyConnection.service');
 const { encryptToken } = require('../src/services/shopify/crypto.service');
 const { createConnectionApiKey } = require('../src/services/shopify/connectionApiKey.service');
@@ -57,28 +57,26 @@ productAutofill.setClientForTests({
 });
 
 async function seed() {
-    const db = getDb();
-    await db.dropDatabase();
-    await connectionService.ensureIndexes();
-    const conn = await db.collection('shopify_connections').insertOne({
+    await reset();
+    const conn = await tables.shopify_connections.insert({
         ownerSub: 'auth0|smoke', ownerEmail: 'smoke@example.test', shopDomain: SHOP, shopName: 'Recharge AI smoke',
         accessTokenEnc: encryptToken('shpat_test'), authMethod: 'custom_app', scopes: ['read_products', 'write_products'],
         status: 'active', shopifyLocationId: 'gid://shopify/Location/1',
         config: { ...connectionService.DEFAULT_CONFIG, scopes: [{ id: 'sc_feed', type: 'own_source', feedId: 'point7', locationId: 'gid://shopify/Location/1', ownership: 'create_then_handoff' }] },
         installedAt: new Date(), updatedAt: new Date()
     });
-    await db.collection('external_products').insertOne({
+    await tables.external_products.insert({
         feedId: 'point7', code: 'P7-AC', product_name: 'Point-7 AC-X 5.3',
         categories: ['Windsurf sails'], tags: ['wave', '2026'], detailed_description: '<p>Wave sail, <b>5.3 m²</b>, 4 battens.</p>',
         ai_categories: [{ exportId: 'x', categoryId: 'c1', categoryName: 'Windsurf / Sails' }]
     });
     // A row from another feed with the same code must not lend its facts.
-    await db.collection('external_products').insertOne({ feedId: 'other', code: 'P7-AC', product_name: 'Someone else', categories: ['Kites'] });
-    await db.collection('shopify_product_map').insertOne({
-        connectionId: conn.insertedId, shopDomain: SHOP, parentCode: 'P7-AC', variantCode: 'P7-AC-53', sku: 'P7-AC-53',
+    await tables.external_products.insert({ feedId: 'other', code: 'P7-AC', product_name: 'Someone else', categories: ['Kites'] });
+    await tables.shopify_product_map.insert({
+        connectionId: conn._id, shopDomain: SHOP, parentCode: 'P7-AC', variantCode: 'P7-AC-53', sku: 'P7-AC-53',
         shopifyProductId: PRODUCT_GID, shopifyVariantId: 'gid://shopify/ProductVariant/1'
     });
-    const { rawKey } = await createConnectionApiKey(conn.insertedId.toString(), 'Recharge Hub', 'auth0|smoke');
+    const { rawKey } = await createConnectionApiKey(conn._id, 'Recharge Hub', 'auth0|smoke');
     return { rawKey };
 }
 
@@ -99,7 +97,6 @@ const ATTRIBUTES = [
 ];
 
 async function main() {
-    await connectToDb();
     const { rawKey } = await seed();
     const server = app.listen(0);
     const base = `http://127.0.0.1:${server.address().port}/api/v1`;
@@ -160,7 +157,7 @@ async function main() {
         // Usage is logged fire-and-forget, as the categorizer does; give it a moment to land.
         let usage = [];
         for (let i = 0; i < 20 && usage.length === 0; i++) {
-            usage = await getDb().collection('aiAnalytics').find({}).toArray();
+            usage = await tables.ai_analytics.find();
             if (usage.length === 0) await new Promise((resolve) => setTimeout(resolve, 50));
         }
         check('usage is logged against the connection', () => assert.ok(usage.some((u) => /^sources-api:/.test(u.exportId))));

@@ -96,7 +96,7 @@ You can include **any additional fields** on each product object. The AI receive
 |-------|------|-------------|
 | `results` | array | One entry per categorized product |
 | `results[].code` | string | The `code` from the request |
-| `results[].categoryId` | string | MongoDB `_id` of the matched category |
+| `results[].categoryId` | string | `_id` of the matched category |
 | `results[].categoryName` | string | Human-readable category label |
 
 > Products the AI cannot confidently categorize may be assigned to a fallback category (typically "Ostalo" / "Other") if one exists in your category set.
@@ -115,7 +115,7 @@ You can include **any additional fields** on each product object. The AI receive
 
 ```
 1. You send products + exportId
-2. API fetches categories from MongoDB for that exportId
+2. API fetches categories from the database for that exportId
 3. Products are sent to Gemini 2.5 Flash in batches of 30
 4. AI maps each product to the best-matching category
 5. Results returned synchronously (nothing persisted)

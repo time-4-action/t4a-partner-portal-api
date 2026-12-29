@@ -346,7 +346,7 @@ The last column header is the `inventoryLocationName` from the config -- it must
 | Code | Status | Description |
 |------|--------|-------------|
 | `VALIDATION_ERROR` | 400 | Request body validation failed |
-| `INVALID_ID` | 400 | Invalid MongoDB ObjectId format |
+| `INVALID_ID` | 400 | The id is not 24 hex characters |
 | `NOT_FOUND` | 404 | Resource doesn't exist or is inactive |
 | `DUPLICATE_NAME` | 409 | Export name already exists |
 | `SERVER_ERROR` | 500 | Unexpected server error |

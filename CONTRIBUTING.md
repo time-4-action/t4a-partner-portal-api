@@ -36,7 +36,7 @@ The API runs on `http://localhost:3000` with all routes under `/api/export`.
 - CommonJS modules (`require` / `module.exports`)
 - Express 5.x patterns
 - Async/await for all asynchronous operations
-- MongoDB native driver (not Mongoose)
+- PostgreSQL through the `postgres` package: plain SQL, only in `src/repositories/` and `src/db/`
 
 ---
 

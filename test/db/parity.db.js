@@ -181,6 +181,9 @@ function calls(g) {
 
 const COUNTS_ONLY = new Set(['update', 'removeByConnection', 'setProgress', 'updateMany', 'save', 'ensure', 'backfillOwners']);
 
+/** Seeds that once showed a difference; they run every time. */
+const FOUND = [426520007]; // two AI categories for one code in one batch
+
 test('both databases give the same results', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' }, async () => {
     process.env.TEST_BACKEND = '';
     const pg = require('../support/backend');
@@ -195,8 +198,7 @@ test('both databases give the same results', { skip: mongoUrl ? false : 'needs T
     const HEX = /^[0-9a-f]{24}$/;
     const toMongo = (d) => ({ ...d, _id: HEX.test(d._id) ? new ObjectId(d._id) : d._id, ...(d.connectionId ? { connectionId: new ObjectId(d.connectionId) } : {}) });
     try {
-        for (let round = 0; round < ROUNDS; round++) {
-            const seed = START + round;
+        for (const seed of [...FOUND, ...Array.from({ length: ROUNDS }, (_, i) => START + i)]) {
             const g = generator(seed);
             const known = new Set(Object.values(g.data).flat().map((d) => d._id));
             await pg.clear();

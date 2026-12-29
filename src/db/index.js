@@ -15,6 +15,7 @@ function getPool() {
     pool = postgres(url, {
         max: POOL_SIZE,
         idle_timeout: 60,
+        connect_timeout: 10,
         connection: { TimeZone: 'UTC' },
         onnotice: () => {},
         transform: { undefined: null },

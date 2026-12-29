@@ -1,7 +1,7 @@
 /**
  * Sources API smoke test (docs/sources-api.md).
  *
- * Boots the Express app in-process against a throwaway MongoDB, seeds one connected store with
+ * Boots the Express app in-process against a throwaway PostgreSQL, seeds one connected store with
  * a catalogue export and a feed, mints a key, and walks the whole contract the way Recharge Hub
  * does: connection → source types → create → list → get → patch → run → runs → run detail →
  * delete, plus every refusal (no key, wrong key, wrong shop, bad field values, unknown source).
@@ -9,13 +9,12 @@
  * products, so the real engine runs a per-source run that writes nothing. What is tested is the
  * contract, the key binding and the scope bookkeeping.
  *
- *   MONGO_URI=mongodb://localhost:27099 MONGO_DB_NAME=sources_smoke node scripts/sources-api-smoke.js
+ *   DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-smoke.js
  *
  * Exits non-zero on the first failed expectation.
  */
 process.env.NODE_ENV = 'test';
-process.env.MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27099';
-process.env.MONGO_DB_NAME = process.env.MONGO_DB_NAME || 'sources_smoke';
+process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres:test@localhost:55499/postgres';
 process.env.SHOPIFY_TOKEN_ENC_KEY = process.env.SHOPIFY_TOKEN_ENC_KEY || 'a'.repeat(64);
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test';
 process.env.PRODUCTS_DOWNLOAD_SCHEDULE = process.env.PRODUCTS_DOWNLOAD_SCHEDULE || '';
@@ -49,7 +48,8 @@ tokenService.getValidAccessToken = async () => 'shpat_test';
 // path that proves a per-source run resolves its one scope and records it.
 
 const { app } = require('../src/app');
-const { connectToDb, getDb } = require('../src/services/db/mongo.service');
+const tables = require('../src/db/tables');
+const { reset } = require('./lib/throwawayDb');
 const connectionService = require('../src/services/shopify/shopifyConnection.service');
 const { encryptToken } = require('../src/services/shopify/crypto.service');
 const { createConnectionApiKey } = require('../src/services/shopify/connectionApiKey.service');
@@ -59,20 +59,18 @@ const syncJobs = require('../src/services/shopify/shopifySyncJobs.service');
 const SHOP = 'recharge-smoke.myshopify.com';
 
 async function seed() {
-    const db = getDb();
-    await db.dropDatabase();
-    await connectionService.ensureIndexes();
-    const exportId = (await db.collection('export_configs').insertOne({
+    await reset();
+    const exportId = (await tables.export_configs.insert({
         name: 'Recharge catalogue', preset: 'shopify', isActive: true, owner: { sub: 'auth0|smoke', email: 'smoke@example.test' },
         fields: [], filters: {}, pricelistPriority: [], createdAt: new Date()
-    })).insertedId.toString();
-    await db.collection('exports').insertOne({ name: 'Recharge categories', aiCategorizationEnabled: true });
-    await db.collection('own_sources').insertOne({
+    }))._id;
+    await tables.exports.insert({ name: 'Recharge categories', aiCategorizationEnabled: true });
+    await tables.own_sources.insert({
         feedId: 'point7', brand: 'Point-7', ownerSub: 'auth0|smoke', schedule: { enabled: true, frequency: 'daily', timeOfDay: '04:00', timezone: 'Europe/Ljubljana' },
         nextRunAt: new Date(Date.now() + 3600_000), aiCategorization: { enabled: false, exportIds: [] }, feed: { url: 'https://example.test/feed.json' }, createdAt: new Date()
     });
-    await db.collection('products').insertOne({ code: 'X', pricelist: [{ name: 'RRP 2026', price: 10, vat: 22 }], child_products: [], published: true, active: true });
-    const conn = await db.collection('shopify_connections').insertOne({
+    await tables.products.insert({ code: 'X', pricelist: [{ name: 'RRP 2026', price: 10, vat: 22 }], child_products: [], published: true, active: true });
+    const conn = await tables.shopify_connections.insert({
         ownerSub: 'auth0|smoke', ownerEmail: 'smoke@example.test', shopDomain: SHOP, shopName: 'Recharge smoke',
         accessTokenEnc: encryptToken('shpat_test'), authMethod: 'custom_app', scopes: ['read_products', 'write_products', 'read_inventory', 'write_inventory', 'read_locations', 'read_publications', 'write_publications'],
         status: 'active', shopifyLocationId: 'gid://shopify/Location/1',
@@ -80,12 +78,11 @@ async function seed() {
         config: { ...connectionService.DEFAULT_CONFIG, scopes: [{ type: 'export_config', exportConfigId: exportId, locationId: 'gid://shopify/Location/1', ownership: 'stock_only' }] },
         installedAt: new Date(), lastSyncAt: null, lastSyncStatus: null, updatedAt: new Date()
     });
-    const { rawKey } = await createConnectionApiKey(conn.insertedId.toString(), 'Recharge Hub', 'auth0|smoke');
-    return { rawKey, exportId, connectionId: conn.insertedId.toString() };
+    const { rawKey } = await createConnectionApiKey(conn._id, 'Recharge Hub', 'auth0|smoke');
+    return { rawKey, exportId, connectionId: conn._id };
 }
 
 async function main() {
-    await connectToDb();
     const { rawKey, exportId } = await seed();
     const server = app.listen(0);
     const base = `http://127.0.0.1:${server.address().port}/api/v1`;
@@ -180,7 +177,7 @@ async function main() {
         r = await call('PATCH', `/sources/${feedSourceId}`, { body: { enabled: true } }); check('turned back on', () => assert.equal(r.body.source.enabled, true));
 
         console.log('the portal UI re-saving without ids keeps identity');
-        const raw = await connectionService.getConnectionWithToken((await getDb().collection('shopify_connections').findOne({ shopDomain: SHOP }))._id);
+        const raw = await connectionService.getConnectionWithToken((await tables.shopify_connections.findOne())._id);
         const uiScopes = raw.config.scopes.map(({ id: _i, name: _n, enabled: _e, ...rest }) => rest);
         await connectionService.updateConnectionConfig(raw._id.toString(), { config: { scopes: uiScopes } });
         r = await call('GET', '/sources'); check('ids and names survive a whitelist save', () => {
@@ -213,7 +210,7 @@ async function main() {
         r = await call('GET', '/nope'); check('unknown endpoint → 404 in contract shape', () => { assert.equal(r.status, 404); assert.ok(r.body.error.code); });
 
         console.log('review before publish (engine, Shopify stubbed)');
-        const connId = (await getDb().collection('shopify_connections').findOne({ shopDomain: SHOP }))._id;
+        const connId = (await tables.shopify_connections.findOne())._id;
         const created = async (config) => {
             const sent = [];
             onGraphql = async (_shop, _token, _query, vars) => {
@@ -281,7 +278,7 @@ async function main() {
             const job = async (sourceId, status, minutesAgo, finish) => {
                 const j = await syncJobs.startRun(connId, SHOP, { trigger: 'api:Recharge Hub', scopeIds: [sourceId] });
                 const at = new Date(Date.now() - minutesAgo * 60_000);
-                await getDb().collection('shopify_sync_jobs').updateOne({ _id: j._id }, { $set: { startedAt: at, createdAt: at } });
+                await tables.shopify_sync_jobs.updateById(j._id, { startedAt: at, createdAt: at });
                 if (finish) await syncJobs.finishRun(j._id, { status, ...finish, scopes: [{ id: sourceId, type: 'own_source', source: 'point7', products: finish.products ?? 0 }] });
                 return j._id.toString();
             };

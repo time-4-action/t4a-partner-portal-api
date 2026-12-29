@@ -1,6 +1,6 @@
 /** Everything that changes data over HTTP or from a scheduler, without the Shopify push itself. */
 require('../support/env');
-require('../support/backend');
+const backend = require('../support/backend');
 const fakes = require('../support/fakes');
 fakes.install();
 const { suite, sleep, hmacOf } = require('../support/scenario');
@@ -190,6 +190,7 @@ suite('writes', {
         await http('POST', '/api/export/webhooks/sync/external', { key: FULL, body: { feedId: 'nope' } });
         await http('POST', '/api/export/webhooks/sync/external', { body: { feedId: 'nope' } });
         await http('POST', `${root}/sources/feed_old/import`, { as: alice });
+        await settled(); // a second import of the same feed is refused while the first one runs
         await http('POST', '/api/admin/system/sync/own-sources/feed_old/run', { as: admin });
         await settled();
     },
@@ -231,8 +232,11 @@ suite('writes', {
         record('new product', await call('GET', '/api/product/NEW1', { key: FULL }));
         await http('GET', '/api/export/shopify/pricelists', { as: alice });
         world.ai = pickFirst;
+        const jobs = async () => (await backend.dump('shopify_sync_jobs')).length;
+        const jobsBefore = await jobs();
         await http('POST', '/api/export/webhooks/sync/pnv', { key: FULL, body: { webhook: 'https://callback.example.test/pnv' } });
-        await settled(() => fakes.outbound.some((o) => o.to === 'callback'));
+        // The callback goes out before the pushes to the stores are queued.
+        await settled(async () => fakes.outbound.some((o) => o.to === 'callback') && await jobs() === jobsBefore + 3);
         world.csv = header;
         record('empty file', await require('../../src/services/pnv/pnvProductsSync.service').runPnvProductSync());
         record('status', await scheduler.getStatus());

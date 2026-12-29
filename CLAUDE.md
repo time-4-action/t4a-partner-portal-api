@@ -10,19 +10,22 @@ npm start         # Start with NODE_ENV=production
 npm run docs      # Generate README.md from JSDoc comments
 npm test          # Unit tests (node:test, test/**/*.test.js) — offline, no DB or env needed
 node --test test/feedValidator.test.js   # one file
+npm run test:db   # Behaviour tests on a real PostgreSQL 18; needs TEST_DATABASE_URL (a throwaway server)
 ```
 
-Tests use Node's built-in `node:test` runner (no framework dependency) and cover the pure logic: MetaKocka stock math (`warehouse.service.js` → `accumulateStockRows`), the Shopify pricing utils, title patterns, SKU matching (GraphQL stubbed), the sync engine's pure helpers, the feed validator and the schema route. They must stay offline — never call MetaKocka, PNV, Shopify or Anthropic; stub the module instead (see `test/shopifyMatch.test.js`). A module that drags in `mongo.service` / the AI service needs dummy `MONGO_URI`/`MONGO_DB_NAME`/`ANTHROPIC_API_KEY` set before it is required (see `test/shopifySync.test.js`). CI runs `npm test` after the syntax check.
+Tests use Node's built-in `node:test` runner (no framework dependency) and cover the pure logic: MetaKocka stock math (`warehouse.service.js` → `accumulateStockRows`), the Shopify pricing utils, title patterns, SKU matching (GraphQL stubbed), the sync engine's pure helpers, the feed validator and the schema route. They must stay offline — never call MetaKocka, PNV, Shopify or Anthropic; stub the module instead (see `test/shopifyMatch.test.js`). A module that drags in the AI service needs a dummy `ANTHROPIC_API_KEY` set before it is required (see `test/shopifySync.test.js`). CI runs `npm test` and `npm run test:db` after the syntax check.
+
+`test/db/` runs the app against a real PostgreSQL with fakes for every outside service and a network guard that refuses anything but loopback. The answers, outgoing calls and database changes are compared with `test/golden/*.json`, recorded from the service while it still ran on MongoDB; `UPDATE_GOLDEN=1` rewrites them after an intended change. `npm run test:db:mongo` runs the same tests on the old MongoDB code (`TEST_MONGO_URL`), and `parity.db.js` compares both databases with random data.
 
 ## Architecture
 
-Node.js/Express API that syncs product data from **PNV** (Partner.net Vision) into **MongoDB**, enriches it with stock and pricing from **Metakocka**, and exposes configurable product exports. Recurring work is scheduled **in-app**: the PNV catalogue refresh runs on the `PRODUCTS_DOWNLOAD_SCHEDULE` cron (`pnvScheduler.service.js`: PNV sync → AI categorization → Shopify push), and Own Source feeds run on their per-feed schedules (`externalScheduler.service.js`). The `/webhooks/sync/*` endpoints remain as manual/back-fill triggers (n8n no longer required).
+Node.js/Express API that syncs product data from **PNV** (Partner.net Vision) into **PostgreSQL**, enriches it with stock and pricing from **Metakocka**, and exposes configurable product exports. Recurring work is scheduled **in-app**: the PNV catalogue refresh runs on the `PRODUCTS_DOWNLOAD_SCHEDULE` cron (`pnvScheduler.service.js`: PNV sync → AI categorization → Shopify push), and Own Source feeds run on their per-feed schedules (`externalScheduler.service.js`). The `/webhooks/sync/*` endpoints remain as manual/back-fill triggers (n8n no longer required).
 
 ### Startup sequence (`index.js`)
 
 1. Loads `.env` (and `.env.development` in dev mode) from `DATA_PATH` or `cwd()`
-2. Connects to MongoDB (`connectToDb`)
-3. Runs `ensureIndexesAndMigrate` (sets up indexes and migrates legacy export configs)
+2. Applies pending database migrations (`src/db/migrations.js`) and gives legacy export configs an empty owner
+3. Closes runs the previous process left running
 4. Starts the Express server on `PORT` (default 3000)
 
 ### Route layout (`src/app.js`)
@@ -66,7 +69,7 @@ Triggered by `POST /api/export/webhooks/sync/pnv`. Responds `202` immediately an
 1. `pnvProductsSync.service.js` — authenticates with PNV (SHA1-hashed password in cookie), triggers CSV export, downloads CSV to `DATA_PATH/pnv/products.csv`
 2. `processPnvProductExport.service.js` — parses the CSV, maps fields via `src/config/pnv/products.js`
 3. Enriches each product with warehouse stock and pricing from Metakocka (`src/services/metakocka/`). Stock stored as `stock_amount` is the **free** (available-to-sell) amount = `free_amount`, falling back to `amount - reserved_amount` when a company has no reservations. Rows are **summed per code** across a warehouse's microlocations (`warehouse.service.js`); never use raw `amount` (it includes reservations → overselling).
-4. Upserts products into the `products` MongoDB collection; products absent from CSV are soft-deleted (`active: false`)
+4. Upserts products into the `products` table; products absent from CSV are soft-deleted (`active: false`)
 5. Optionally POSTs a callback to a `webhook` URL when done
 
 ### AI categorization
@@ -92,26 +95,31 @@ Tags: `resolveTagsArray` gives a categorized product its **AI categories alone**
 
 ### Custom exports (`src/services/customExport.service.js`)
 
-Export configurations are stored in the `export_configs` MongoDB collection. Each config defines field selection, filters, and pricelist priority. Supports presets: `shopify`, `simple`, `detailed`, `inventory`. Generates CSV/JSON/XML on demand.
+Export configurations are stored in the `export_configs` table. Each config defines field selection, filters, and pricelist priority. Supports presets: `shopify`, `simple`, `detailed`, `inventory`. Generates CSV/JSON/XML on demand.
 
 The **inventory preset** uses a dedicated code path (`generateInventoryRows()`) that produces a fixed-column Shopify inventory import CSV: `Handle, Title, Option1 Name, Option1 Value, Option2 Name, Option2 Value, Option3 Name, Option3 Value, SKU, HS Code, COO, {locationName}`. The last column header is the `inventoryLocationName` stored on the config — it must be an exact case-sensitive match of the Shopify location name. Field selection is skipped for inventory; only CSV export is supported (no JSON/XML).
 
 ### Analytics
 
-`src/services/analytics.service.js` provides `monitorFunction(fn, actionName)` — wraps any async function, measures duration, and writes a record to the `analytics` MongoDB collection. Also tracks API request logs via `src/middleware/analytics.js` using PostHog (`posthog-node`).
+`src/services/analytics.service.js` provides `monitorFunction(fn, actionName)` — wraps any async function, and measures duration (the write to the database was removed). Also tracks API request logs via `src/middleware/analytics.js` using PostHog (`posthog-node`).
 
-### MongoDB collections
+### Database
 
-| Collection | Purpose |
+PostgreSQL through the `postgres` package, plain SQL, no ORM. **Every query lives in `src/repositories/`**; services never write SQL. `src/db/` holds the pool, the numbered migrations (append only), and `table.js` with the operations all tables share.
+
+Every table is `id text`, `seq`, `doc jsonb` plus columns generated from `doc` for whatever is filtered, sorted or unique. `doc` is the whole document, because a missing field and null mean different things to filters and to API clients. To filter or sort on another field, add a generated column in a new migration. Dates in `doc` are ISO text and come back as `Date` only for the keys listed in `src/db/tables.js`: add a new date field there. Writers of many rows take an advisory lock (`lock`), so they never deadlock or create the same key twice.
+
+`scripts/mongo-migration/` is the one-time move from MongoDB; delete it, the `mongodb` package and `test:db:mongo` once the old database is gone.
+
+| Table | Purpose |
 |---|---|
 | `products` | Synced PNV products with Metakocka enrichment and AI categories |
 | `external_products` | Own Source feed catalogues (internal product shape); carries `ai_categories` when a Shopify source enables categorization |
 | `ai_categorization_runs` | Latest AI run per key (`exportId`, or `<exportId>:<feedId>` for a feed) |
 | `exports` | Export definitions (name, AI categorization enabled, roles/users) |
 | `export_configs` | Custom export configurations (fields, filters, presets) |
-| `analytics` | Function performance and API request logs |
 | `scheduler_state` | Per-scheduler state (`pnv-products-sync` last-run + lock; `shopify-pending-cleanup` last-sweep) |
-| `pnv_sync_runs` | PNV catalogue-refresh run history (one doc per run; `trigger`, `result`, `stats`, durations) |
+| `pnv_sync_runs` | PNV catalogue-refresh run history (one row per run; `trigger`, `result`, `stats`, durations) |
 
 ### `products` document shape
 
@@ -126,10 +134,10 @@ A product is a **parent** with an optional `child_products` array of **variants*
 
 ### Shopify integration (built — see `shopify_integration_progress.md`)
 
-Partners connect their own Shopify store and receive an automated one-way product push. Everything under `src/services/shopify/` + `src/controllers/shopifyController.js` is live: OAuth connect/callback, per-connection config (per-source `scopes[]`), the rate-limited per-shop sync engine (`shopifySync.service.js` — match → create → stock → price/content → images/publish), and the `shopify_connections` / `shopify_product_map` / `shopify_sync_jobs` collections. The design is `shopify_integration.md` (repo root); **the accurate status doc is `shopify_integration_progress.md`** — its numbered sections (price factor §6, multi-location §7, rounding §8, compare-at + sale policy §9) record the decisions behind each pricing setting. Start there before touching pricing or ownership behaviour.
+Partners connect their own Shopify store and receive an automated one-way product push. Everything under `src/services/shopify/` + `src/controllers/shopifyController.js` is live: OAuth connect/callback, per-connection config (per-source `scopes[]`), the rate-limited per-shop sync engine (`shopifySync.service.js` — match → create → stock → price/content → images/publish), and the `shopify_connections` / `shopify_product_map` / `shopify_sync_jobs` tables. The design is `shopify_integration.md` (repo root); **the accurate status doc is `shopify_integration_progress.md`** — its numbered sections (price factor §6, multi-location §7, rounding §8, compare-at + sale policy §9) record the decisions behind each pricing setting. Start there before touching pricing or ownership behaviour.
 
 ## Environment variables
 
-See README.md for the full table. Key variables: `MONGO_URI`, `MONGO_DB_NAME`, `PNV_BASE_URL`, `PNV_EXPORT_PRODUCTS_URL`, `PNV_USER`, `PNV_PASS`, `PNV_GROUP`, `PNV_USER_ID`, `METAKOCKA_ID`, `METAKOCKA_KEY`, `ANTHROPIC_API_KEY`, `WEBHOOK_API_KEY`, `PRODUCTS_DOWNLOAD_SCHEDULE`.
+See README.md for the full table. Key variables: `DATABASE_URL`, `PNV_BASE_URL`, `PNV_EXPORT_PRODUCTS_URL`, `PNV_USER`, `PNV_PASS`, `PNV_GROUP`, `PNV_USER_ID`, `METAKOCKA_ID`, `METAKOCKA_KEY`, `ANTHROPIC_API_KEY`, `WEBHOOK_API_KEY`, `PRODUCTS_DOWNLOAD_SCHEDULE`.
 
 `.env` files are loaded from `DATA_PATH` if set (Docker mounts `/data`), otherwise from the project root.

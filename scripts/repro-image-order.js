@@ -7,7 +7,8 @@ const dotenv = require('dotenv');
 const path = require('path');
 dotenv.config({ path: path.join(process.cwd(), '.env') });
 
-const { connectToDb, getDb } = require('../src/services/db/mongo.service');
+const { sql } = require('../src/db');
+const tables = require('../src/db/tables');
 const { getValidAccessToken } = require('../src/services/shopify/shopifyToken.service');
 const { graphqlRequest } = require('../src/services/shopify/shopifyGraphql.service');
 const sync = require('../src/services/shopify/shopifySync.service');
@@ -30,9 +31,7 @@ async function show(shop, token, pid, label) {
 }
 
 (async () => {
-    await connectToDb();
-    const db = getDb();
-    const conn = await db.collection('shopify_connections').findOne({ status: 'active' });
+    const conn = await tables.shopify_connections.findOne(sql`status = 'active'`);
     const token = await getValidAccessToken(String(conn._id));
     const shop = conn.shopDomain;
     const pid = process.argv[2];
@@ -53,7 +52,7 @@ async function show(shop, token, pid, label) {
     const job = await sync.startStockSync(String(conn._id), { trigger: 'manual' });
     for (let i = 0; i < 120; i++) {
         await new Promise((r) => setTimeout(r, 2000));
-        const j = await db.collection('shopify_sync_jobs').findOne({ _id: job._id });
+        const j = await tables.shopify_sync_jobs.findById(job._id);
         if (j.status !== 'running') {
             console.log(`\njob ${j.status}; counts=${JSON.stringify(j.counts)}`);
             if (j.errors?.length) console.log('errors:', JSON.stringify(j.errors.slice(0, 5), null, 2));

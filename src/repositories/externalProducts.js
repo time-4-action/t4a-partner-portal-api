@@ -66,15 +66,24 @@ const listNeedingAiCategory = (feedId, exportId) => table.find(sql`feed_id = ${f
 
 /** Replaces the category of each product (by `code`) in the entry's category set. */
 async function replaceAiCategories(feedId, entries) {
-    const changes = [...new Map(entries.map((e) => [e.code, e])).values()];
-    if (!changes.length) return;
+    // One statement changes a row once, so the second entry of a code goes into a second round, and so on.
+    const rounds = [];
+    const seen = new Map();
+    for (const entry of entries) {
+        const round = seen.get(entry.code) ?? 0;
+        seen.set(entry.code, round + 1);
+        (rounds[round] ??= []).push(entry);
+    }
+    if (!rounds.length) return;
     await sql.begin(async (tx) => {
         await lock(tx, WRITERS);
-        await tx`
-            UPDATE external_products AS p SET doc = doc_push(
-                doc_pull(p.doc, 'ai_categories', jsonb_build_object('exportId', c #> '{category,exportId}')), 'ai_categories', c -> 'category')
-            FROM jsonb_array_elements(${json(changes)}) AS c
-            WHERE p.id = (SELECT id FROM external_products WHERE feed_id = ${feedId} AND code = doc_text(c -> 'code') ORDER BY seq LIMIT 1)`;
+        for (const changes of rounds) {
+            await tx`
+                UPDATE external_products AS p SET doc = doc_push(
+                    doc_pull(p.doc, 'ai_categories', jsonb_build_object('exportId', c #> '{category,exportId}')), 'ai_categories', c -> 'category')
+                FROM jsonb_array_elements(${json(changes)}) AS c
+                WHERE p.id = (SELECT id FROM external_products WHERE feed_id = ${feedId} AND code = doc_text(c -> 'code') ORDER BY seq LIMIT 1)`;
+        }
     });
 }
 

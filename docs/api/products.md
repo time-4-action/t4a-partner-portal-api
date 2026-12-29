@@ -195,7 +195,7 @@ PUT /api/product/:id/ai-category
 Content-Type: application/json
 ```
 
-`:id` is the product's MongoDB `_id`. Body:
+`:id` is the product's `_id`. Body:
 
 | Field | Type | Required |
 |-------|------|----------|
