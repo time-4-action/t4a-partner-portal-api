@@ -331,7 +331,7 @@ async function runManualRefresh() {
             await finishManual({ result: 'error', error: err.message, startedAt });
             await recordRun({ trigger: 'manual', startedAt, result: 'error', error: err.message });
         }
-    })();
+    })().catch((err) => console.error('[pnv-scheduler] could not record the manual refresh:', err.message));
     return { started: true, startedAt: startedAt.toISOString() };
 }
 

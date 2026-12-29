@@ -171,8 +171,12 @@ test('the running service survives the outage', { timeout: 120_000 }, async () =
             setTimeout(cut, i);
             assert.ok(!(await requests).includes('none'), `a request without an answer in round ${i + 1}\n${output.slice(-2000)}`);
         }
+        // A manual catalogue refresh is running, and its outcome cannot be recorded.
+        assert.equal(await answer('/api/admin/system/sync/pnv/run', { method: 'POST', ...admin }), 202);
         goAway();
         assert.ok(!(await all()).includes('none'), output.slice(-2000));
+        await nextAttempt();
+        assert.match(output, /manual catalogue refresh failed/);
         await comeBack();
         await nextAttempt();
         assert.deepEqual(await all(), before);
