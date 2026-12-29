@@ -32,12 +32,13 @@ const findByVariantCodeOrEan = (query, options) => table.findOne(
 /**
  * Products where `query` is part of a code or EAN, or every word of it is part of a name — on the
  * product or on its variants, where each word may sit in a different variant. Ignores case.
+ * A product is left at its first missing word.
  */
 const search = (query, words, options) => table.find(sql`${visible(options)} AND (
     contains_text(code, ${query}) OR contains_text(ean_code, ${query})
     OR EXISTS (SELECT FROM unnest(child_codes || child_eans) c WHERE contains_text(c, ${query}))
-    OR (SELECT bool_and(contains_text(product_name, w)) FROM unnest(${words}::text[]) w)
-    OR (SELECT bool_and(EXISTS (SELECT FROM unnest(child_names) n WHERE contains_text(n, w))) FROM unnest(${words}::text[]) w)
+    OR NOT EXISTS (SELECT FROM unnest(${words}::text[]) w WHERE NOT contains_text(product_name, w))
+    OR NOT EXISTS (SELECT FROM unnest(${words}::text[]) w WHERE NOT EXISTS (SELECT FROM unnest(child_names) n WHERE contains_text(n, w)))
 )`);
 
 /** Name order, for the category overview. */

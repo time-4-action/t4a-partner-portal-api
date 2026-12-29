@@ -150,6 +150,15 @@ const _formatChild = (c, category) => ({
     ...(category !== undefined && { category }),
 });
 
+/** Enough for a full product name or any code; the work grows with every word. */
+const SEARCH_MAX_LENGTH = 200;
+const SEARCH_MAX_WORDS = 10;
+
+/** The different words of a search text. */
+const searchWords = (query) => [...new Set(query.trim().split(/\s+/))];
+
+const isSearchTooLong = (query) => query.length > SEARCH_MAX_LENGTH || searchWords(query).length > SEARCH_MAX_WORDS;
+
 const _allWordsMatch = (text, wordRegs) => wordRegs.every((r) => r.test(text || ''));
 
 /**
@@ -179,7 +188,7 @@ const searchProducts = async (query, exportId = null, { includeUnpublished = fal
 
     // Text search on name/code/ean only (no descriptions — they cause false positives)
     const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const words = query.trim().split(/\s+/);
+    const words = searchWords(query);
     const wordRegs = words.map((w) => new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
     const codeRegex = new RegExp(escaped, 'i');
 
@@ -229,4 +238,7 @@ module.exports = {
     removeProductAiCategory,
     clearAllAiCategoriesForExport,
     searchProducts,
+    isSearchTooLong,
+    SEARCH_MAX_LENGTH,
+    SEARCH_MAX_WORDS,
 };

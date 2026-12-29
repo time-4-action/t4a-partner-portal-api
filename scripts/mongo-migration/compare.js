@@ -12,6 +12,8 @@ const net = require('node:net');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 
+process.env.DATABASE_STATEMENT_TIMEOUT_MS = '0';
+
 const SRC = path.join(__dirname, '..', '..', 'src');
 const INDEX = path.join(SRC, 'repositories', 'index.js');
 const READS = /^(list|find|count|search|summarise|top)/;

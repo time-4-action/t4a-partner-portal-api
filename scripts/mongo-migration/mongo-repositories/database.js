@@ -61,4 +61,4 @@ async function close() {
     db = undefined;
 }
 
-module.exports = { connect, prepare, ping, close, collection, oid };
+module.exports = { isDatabaseFailure: () => false, connect, prepare, ping, close, collection, oid };

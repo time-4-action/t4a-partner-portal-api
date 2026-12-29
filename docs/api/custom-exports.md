@@ -162,7 +162,7 @@ GET /api/export/custom-export?preset=shopify&active=true&sort=-createdAt&limit=5
 | `active` | boolean | `true` | Filter by active status |
 | `preset` | string | -- | Filter by preset type |
 | `sort` | string | `-createdAt` | Sort field (prefix `-` for descending) |
-| `limit` | number | `50` | Max results |
+| `limit` | number | `50` | Max results, at most 1000 |
 
 **Response `200`:**
 

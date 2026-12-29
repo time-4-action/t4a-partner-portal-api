@@ -8,12 +8,12 @@
  * must never receive (a category it did not send, an option code it did not offer, a variant the
  * product does not have, a duplicate).
  *
- *   DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-ai-smoke.js
+ *   DATABASE_URL=postgres://postgres:test@localhost:55499/sources_smoke node scripts/sources-api-ai-smoke.js
  *
  * Exits non-zero on the first failed expectation.
  */
 process.env.NODE_ENV = 'test';
-process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres:test@localhost:55499/postgres';
+process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres:test@localhost:55499/sources_smoke';
 process.env.SHOPIFY_TOKEN_ENC_KEY = process.env.SHOPIFY_TOKEN_ENC_KEY || 'a'.repeat(64);
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test';
 process.env.PRODUCTS_DOWNLOAD_SCHEDULE = process.env.PRODUCTS_DOWNLOAD_SCHEDULE || '';

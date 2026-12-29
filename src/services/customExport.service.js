@@ -365,6 +365,9 @@ const createExportConfig = async (data, ownerContext = {}) => {
     return exportConfigs.insert(config);
 };
 
+/** Most configurations one list request can ask for. */
+const MAX_LISTED = 1000;
+
 /**
  * Retrieves all export configurations visible to the given authContext.
  * @param {Object} options - Query options
@@ -382,7 +385,7 @@ const getAllExportConfigs = async (options = {}, authContext = {}) => {
         sub,
         email,
         sort: { field: sortField, descending: sortOrder < 0 },
-        limit: Math.abs(parseInt(options.limit) || 50)
+        limit: Math.min(Math.abs(parseInt(options.limit) || 50), MAX_LISTED)
     });
 };
 

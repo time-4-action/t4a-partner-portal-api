@@ -97,7 +97,7 @@ as they are.
 ## Smoke test
 
 ```bash
-DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-ai-smoke.js
+DATABASE_URL=postgres://postgres:test@localhost:55499/sources_smoke node scripts/sources-api-ai-smoke.js
 ```
 
 Boots the app in-process against a throwaway PostgreSQL with a fake model, and

@@ -6,8 +6,8 @@ Recorded replies of the real `/api/v1` routes, the shared evidence that this API
 Regenerate (needs a throwaway PostgreSQL; nothing reaches Shopify, MetaKocka, PNV or Anthropic, they are stubbed):
 
 ```
-DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-smoke.js --record
-DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-ai-smoke.js --record
+DATABASE_URL=postgres://postgres:test@localhost:55499/sources_smoke node scripts/sources-api-smoke.js --record
+DATABASE_URL=postgres://postgres:test@localhost:55499/sources_smoke node scripts/sources-api-ai-smoke.js --record
 ```
 
 Bodies only, anonymised by `scripts/lib/fixtureRecorder.js` (ids and timestamps become placeholders). A refusal's

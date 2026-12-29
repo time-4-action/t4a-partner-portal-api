@@ -167,8 +167,8 @@ through every scope save.
 ## Smoke test
 
 ```
-docker run -d --rm --name sources-api-test-pg -p 127.0.0.1:55499:5432 -e POSTGRES_PASSWORD=test postgres:18-alpine
-DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-smoke.js
+docker run -d --rm --name sources-api-test-pg -p 127.0.0.1:55499:5432 -e POSTGRES_PASSWORD=test -e POSTGRES_DB=sources_smoke postgres:18-alpine
+DATABASE_URL=postgres://postgres:test@localhost:55499/sources_smoke node scripts/sources-api-smoke.js
 ```
 
 Seeds a store, a catalogue export and a feed, mints a key and walks every endpoint and refusal,

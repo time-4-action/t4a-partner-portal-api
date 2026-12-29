@@ -16,6 +16,7 @@ in the same change. Deployment, env-file loading and the Docker run are in `depl
 | `DATA_PATH` | No | `cwd()` | `.env` and the PNV download are read from the working directory. Docker uses `/data`. |
 | `APP_NAME` | No | `Automation API` | Only labels `/api/export/health` and the analytics events. |
 | `DATABASE_URL` | Yes, at startup | none | The service cannot connect to PostgreSQL and exits. |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | No | `30000` | Ends a single database statement after this many milliseconds; `0` means no limit. Migrations and the record of a Shopify push are exempt. |
 | `ANTHROPIC_API_KEY` | Yes, at startup | none | The AI service refuses to load (categorization and the Sources API `/ai/*` routes). |
 | `WEBHOOK_API_KEY` | Yes | none | `/api/export/webhooks/*` cannot be authenticated. |
 | `PARTNER_ADMIN_TOKEN` | Yes for t4a-admin | none | `/api/admin/*` refuses every call. |

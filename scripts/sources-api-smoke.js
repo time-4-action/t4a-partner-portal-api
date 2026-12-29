@@ -9,12 +9,12 @@
  * products, so the real engine runs a per-source run that writes nothing. What is tested is the
  * contract, the key binding and the scope bookkeeping.
  *
- *   DATABASE_URL=postgres://postgres:test@localhost:55499/postgres node scripts/sources-api-smoke.js
+ *   DATABASE_URL=postgres://postgres:test@localhost:55499/sources_smoke node scripts/sources-api-smoke.js
  *
  * Exits non-zero on the first failed expectation.
  */
 process.env.NODE_ENV = 'test';
-process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres:test@localhost:55499/postgres';
+process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://postgres:test@localhost:55499/sources_smoke';
 process.env.SHOPIFY_TOKEN_ENC_KEY = process.env.SHOPIFY_TOKEN_ENC_KEY || 'a'.repeat(64);
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'test';
 process.env.PRODUCTS_DOWNLOAD_SCHEDULE = process.env.PRODUCTS_DOWNLOAD_SCHEDULE || '';

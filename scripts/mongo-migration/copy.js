@@ -17,7 +17,7 @@
  */
 const { isDeepStrictEqual } = require('node:util');
 const { MongoClient } = require('mongodb');
-const { sql, lock, applyMigrations, close } = require('../../src/db');
+const { sql, lock, withoutTimeLimit, applyMigrations, close } = require('../../src/db');
 const tables = require('../../src/db/tables');
 const { json } = require('../../src/db/table');
 const { encode } = require('../../src/db/document');
@@ -187,6 +187,7 @@ async function copyFromMongo(mongo, { dryRun = false } = {}) {
     const ok = () => collections.every((c) => c.errors.length === 0);
     try {
         await sql.begin(async (tx) => {
+            await withoutTimeLimit(tx);
             await lock(tx, 'mongo-copy');
             await applyMigrations(tx);
             await tx`CREATE TABLE IF NOT EXISTS mongo_copy (table_name text, id text, hash text NOT NULL, PRIMARY KEY (table_name, id))`;

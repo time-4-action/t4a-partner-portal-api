@@ -1,4 +1,4 @@
-const { sql, lock, retryRead } = require('./index');
+const { sql, lock, withoutTimeLimit, retryRead } = require('./index');
 const { encode, reader, columnText } = require('./document');
 const { newId } = require('../utils/ids');
 
@@ -101,10 +101,10 @@ function defineTable(name, dates = []) {
          * `insert` is false. The same key twice counts twice; the later fields win.
          * Callers with the same `subject` take turns, so two of them never create the same key.
          * @param {{key: *, set: Object, defaults?: Object}[]} entries `defaults` only apply to a new row
-         * @param {{column: string, within?: Object, subject: string, insert?: boolean}} options
+         * @param {{column: string, within?: Object, subject: string, insert?: boolean, timeLimit?: boolean}} options
          * @returns {Promise<{created: number, updated: number}>}
          */
-        async writeByKey(entries, { column, within = sql`true`, subject, insert = true }) {
+        async writeByKey(entries, { column, within = sql`true`, subject, insert = true, timeLimit = true }) {
             const byKey = new Map();
             for (const { key: value, set, defaults } of entries) {
                 const key = columnText(value);
@@ -117,6 +117,7 @@ function defineTable(name, dates = []) {
             for (let i = 0; i < all.length; i += CHUNK) {
                 const chunk = all.slice(i, i + CHUNK);
                 await sql.begin(async (tx) => {
+                    if (!timeLimit) await withoutTimeLimit(tx);
                     await lock(tx, subject);
                     const keys = chunk.map((c) => c.key).filter((k) => k !== null);
                     const stored = await tx`

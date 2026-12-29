@@ -2,16 +2,20 @@
  * Which Shopify variant each of our SKUs is in a store, and what was last pushed to it
  * (`shopify_product_map`), one row per connection and SKU.
  */
-const { sql, lock, retryRead } = require('../db');
+const { sql, lock, withoutTimeLimit, retryRead } = require('../db');
 const { texts } = require('../db/table');
 const { shopify_product_map: table } = require('../db/tables');
 
 const idOf = (connectionId) => String(connectionId).toLowerCase();
 const of = (connectionId) => sql`connection_id = ${idOf(connectionId)}`;
 
-/** Writers of one store's map take turns, so a SKU never gets two rows and writers never block each other. */
+/**
+ * Writers of one store's map take turns, so a SKU never gets two rows and writers never block each other.
+ * They have no time limit: a push writes here between its steps, and must not stop halfway.
+ */
 const writers = (connectionId) => `${table.name}:${idOf(connectionId)}`;
 const write = (connectionId, run) => sql.begin(async (tx) => {
+    await withoutTimeLimit(tx);
     await lock(tx, writers(connectionId));
     return run({ db: tx });
 });
@@ -24,14 +28,14 @@ const listByShopifyProducts = (connectionId, productIds) => table.find(sql`${of(
 async function upsertMany(connectionId, rows) {
     const { created, updated } = await table.writeByKey(rows.map((row) => ({
         key: row.sku, set: { ...row, connectionId: idOf(connectionId) }, defaults: { createdAt: new Date() }
-    })), { column: 'sku', within: of(connectionId), subject: writers(connectionId) });
+    })), { column: 'sku', within: of(connectionId), subject: writers(connectionId), timeLimit: false });
     return created + updated;
 }
 
 /** Changes the given fields per SKU; an unknown SKU is skipped. */
 async function updateMany(connectionId, updates) {
     await table.writeByKey(updates.map(({ sku, fields }) => ({ key: sku, set: fields })), {
-        column: 'sku', within: of(connectionId), subject: writers(connectionId), insert: false
+        column: 'sku', within: of(connectionId), subject: writers(connectionId), insert: false, timeLimit: false
     });
 }
 

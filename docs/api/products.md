@@ -91,7 +91,7 @@ GET /api/product/search?q=<query>&cat=<exportId>
 
 | Param | Type | Required | Description |
 |-------|------|----------|-------------|
-| `q` | string | Yes | Search text — **min 2 characters** (trimmed) |
+| `q` | string | Yes | Search text, trimmed: **2 to 200 characters** and at most **10 different words**; anything else answers `400` |
 | `cat` | string | No | `exportId` to resolve each result's AI category label |
 
 **Matching order:**

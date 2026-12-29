@@ -2186,6 +2186,9 @@ async function executeRun(connection, job, token) {
                 }
                 targets.push({ ...sc, aiExportId, exportConfig, scopedProducts: built.products, items: built.items });
             } catch (e) {
+                // Without this source its products would look like nobody's, and a listing the merchant
+                // deleted would be forgotten and created again. Send nothing; the next run has it all.
+                if (repositories.database.isDatabaseFailure(e)) throw e;
                 errors.push({ error: `Could not build ${scopeLabel(sc)}: ${e.message}` });
             }
         }
