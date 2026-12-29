@@ -13,7 +13,7 @@ const DOWNLOADS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 /** Drops encrypted tokens and secrets, and claim / key hashes, from a connection doc. */
 function publicConnection(c) {
     if (!c) return c;
-    const { accessTokenEnc, refreshTokenEnc, appClientSecretEnc, claimTokenHash, apiKeys, ...rest } = c;
+    const { accessTokenEnc, refreshTokenEnc, appClientSecretEnc, claimTokenHash, startedBy, apiKeys, ...rest } = c;
     return {
         ...rest,
         ...(apiKeys ? { apiKeys: apiKeys.map(({ keyHash, ...key }) => key) } : {}),
