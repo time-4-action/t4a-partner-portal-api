@@ -7,7 +7,7 @@
 Syncs products from PNV, enriches with stock & pricing from Metakocka,
 categorizes with AI, and exports to CSV / JSON / XML.
 
-[![Node.js](https://img.shields.io/badge/Node.js-22_LTS-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-26-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Express](https://img.shields.io/badge/Express-5.x-000000?logo=express&logoColor=white)](https://expressjs.com/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -60,7 +60,7 @@ This API serves as the backbone of the Patrik product management pipeline. It co
 
 ### Prerequisites
 
-- **Node.js** 22 LTS (or compatible)
+- **Node.js** 26 (at least 22.12)
 - **PostgreSQL** 18
 - PNV admin credentials
 - Metakocka API key

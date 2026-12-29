@@ -54,7 +54,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: 26 # as in the Dockerfile
           cache: npm
 
       - run: npm ci --no-audit --no-fund
