@@ -71,6 +71,18 @@ const generateProductsTsv = async (exportId) => {
 };
 
 /**
+ * The feeds whose products a person may see and categorize: `null` = all of them (staff), else the
+ * ids of their own feeds.
+ * @param {{ sub?: string, staff?: boolean }} viewer
+ */
+const visibleFeedIds = async ({ sub, staff } = {}) => {
+    if (staff) return null;
+    if (!sub) return [];
+    const { listSourcesForUser } = require('./external/ownSource.service');
+    return (await listSourcesForUser(sub)).map((f) => f.feedId);
+};
+
+/**
  * Products governed by a category set, for the Categories page review table. This spans BOTH
  * catalogues: Patrik's shared `products` and the `external_products` rows of every Own Source
  * feed that has AI categorization switched ON for this set (plus any feed row still carrying a
@@ -78,14 +90,15 @@ const generateProductsTsv = async (exportId) => {
  * cleared). Switching a feed on in its settings is what makes its products appear here.
  *
  * Each row carries `sourceType`/`sourceName` so the UI can label where a product came from.
+ * Feed products are listed for the owner of the feed and for staff only.
  */
-const getProductsWithAiCategoriesForExport = async (exportId) => {
+const getProductsWithAiCategoriesForExport = async (exportId, viewer) => {
     const { listFeedIdsForAiExport } = require('./external/ownSource.service');
-    const feedIds = await listFeedIdsForAiExport(exportId);
+    const [feedIds, visible] = await Promise.all([listFeedIdsForAiExport(exportId), visibleFeedIds(viewer)]);
 
     const [catalogue, externals] = await Promise.all([
         products.listForOverview(),
-        externalProducts.listForOverview(exportId, feedIds)
+        externalProducts.listForOverview(exportId, feedIds, visible)
     ]);
 
     const shape = (p, sourceType, sourceName) => ({
@@ -104,26 +117,29 @@ const getProductsWithAiCategoriesForExport = async (exportId) => {
     ];
 };
 
-const setProductAiCategory = async (productId, exportId, categoryId, categoryName) => {
+/** A product of a feed the viewer may not see counts as not found. */
+const setProductAiCategory = async (productId, exportId, categoryId, categoryName, viewer) => {
     if (!isValidId(productId)) return null;
     // `manual: true` marks the partner's own choice — the feed categorizer treats such an
     // entry as final and never re-categorizes over it, even when the supplier's content changes.
     const category = { exportId, categoryId, categoryName, manual: true, at: new Date() };
     // An id belongs to one or the other, so the page need not say where a row came from.
     return await products.replaceAiCategory(productId, exportId, category)
-        || externalProducts.replaceAiCategory(productId, exportId, category);
+        || externalProducts.replaceAiCategory(productId, exportId, category, await visibleFeedIds(viewer));
 };
 
-const removeProductAiCategory = async (productId, exportId) => {
+const removeProductAiCategory = async (productId, exportId, viewer) => {
     if (!isValidId(productId)) return null;
     return await products.replaceAiCategory(productId, exportId, null)
-        || externalProducts.replaceAiCategory(productId, exportId, null);
+        || externalProducts.replaceAiCategory(productId, exportId, null, await visibleFeedIds(viewer));
 };
 
-const clearAllAiCategoriesForExport = async (exportId) => {
+/** Clears a set's categories from the shared catalogue and from the feeds the viewer may see. */
+const clearAllAiCategoriesForExport = async (exportId, viewer) => {
+    const visible = await visibleFeedIds(viewer);
     const [catalogue, external] = await Promise.all([
         products.clearAiCategories(exportId),
-        externalProducts.clearAiCategories(exportId)
+        externalProducts.clearAiCategories(exportId, visible)
     ]);
     return catalogue + external;
 };
@@ -230,6 +246,7 @@ const searchProducts = async (query, exportId = null, { includeUnpublished = fal
 };
 
 module.exports = {
+    visibleFeedIds,
     getAllProducts,
     getProductByIdentifier,
     generateProductsTsv,

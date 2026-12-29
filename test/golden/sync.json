@@ -8669,17 +8669,6 @@
     }
    },
    {
-    "op": "InventoryActivate",
-    "shop": "bob-store.myshopify.com",
-    "to": "shopify",
-    "token": "shpat_1",
-    "variables": {
-     "available": 5,
-     "inventoryItemId": "gid://shopify/InventoryItem/P7-Z-1",
-     "locationId": "gid://shopify/Location/1"
-    }
-   },
-   {
     "op": "InventoryBulkToggleActivation",
     "shop": "alice-one.myshopify.com",
     "to": "shopify",
@@ -9050,21 +9039,6 @@
     "token": "token-alice-two.myshopify.com",
     "variables": {
      "inventoryItemId": "gid://shopify/InventoryItem/QT-77",
-     "inventoryItemUpdates": [
-      {
-       "activate": true,
-       "locationId": "gid://shopify/Location/2"
-      }
-     ]
-    }
-   },
-   {
-    "op": "InventoryBulkToggleActivation",
-    "shop": "bob-store.myshopify.com",
-    "to": "shopify",
-    "token": "shpat_1",
-    "variables": {
-     "inventoryItemId": "gid://shopify/InventoryItem/P7-Z-1",
      "inventoryItemUpdates": [
       {
        "activate": true,
@@ -10820,7 +10794,7 @@
       "lastSyncAt": {
        "$date": "<now>"
       },
-      "lastSyncStatus": "done",
+      "lastSyncStatus": "failed",
       "ownerEmail": "bob@example.com",
       "ownerSub": "auth0|bob",
       "refreshTokenEnc": "enc(shprt_1)",
@@ -11474,35 +11448,6 @@
      },
      {
       "_id": "<id>",
-      "allLocationsKey": "6e4a13a1eddc666a70b2959523b38cdb932e1711",
-      "barcode": null,
-      "connectionId": "6a0000000000000000000022",
-      "createdAt": {
-       "$date": "<now>"
-      },
-      "error": null,
-      "lastHash": "ac3478d69a3c81fa62e60f5c3696165a4e5e6ac4",
-      "lastPushedAt": {
-       "$date": "<now>"
-      },
-      "matchedAt": {
-       "$date": "<now>"
-      },
-      "parentCode": "P7-Z",
-      "shopDomain": "bob-store.myshopify.com",
-      "shopifyInventoryItemId": "gid://shopify/InventoryItem/P7-Z-1",
-      "shopifyProductId": "gid://shopify/Product/P7-Z",
-      "shopifyVariantId": "gid://shopify/ProductVariant/P7-Z-1",
-      "sku": "P7-Z-1",
-      "state": "synced",
-      "stockLocationId": "gid://shopify/Location/1",
-      "updatedAt": {
-       "$date": "<now>"
-      },
-      "variantCode": "P7-Z-1"
-     },
-     {
-      "_id": "<id>",
       "barcode": null,
       "connectionId": "6a0000000000000000000020",
       "createdAt": {
@@ -11927,75 +11872,36 @@
        "createdVariants": 0,
        "failed": 0,
        "imagesPushed": 0,
-       "inScope": 6,
-       "locationsActivated": 1,
-       "matched": 1,
+       "inScope": 0,
+       "locationsActivated": 0,
+       "matched": 0,
        "optionValuesFixed": 0,
        "optionsRenamed": 0,
        "pricesPushed": 0,
        "publishedProducts": 0,
-       "pushed": 1,
+       "pushed": 0,
        "salesLeft": 0,
-       "unmatched": 5,
+       "unmatched": 0,
        "variantImagesLinked": 0
       },
       "createdAt": {
        "$date": "<now>"
       },
-      "error": null,
+      "error": "This store's account has no access to: feed feed_p7. Remove the source from the store, or ask the owner of the source to share it.",
       "errors": [],
       "finishedAt": {
        "$date": "<now>"
       },
       "scopeIds": null,
-      "scopes": [
-       {
-        "locationId": "gid://shopify/Location/1",
-        "ownership": "stock_only",
-        "products": 6,
-        "source": "Point-7",
-        "type": "own_source"
-       }
-      ],
+      "scopes": [],
       "shopDomain": "bob-store.myshopify.com",
       "startedAt": {
        "$date": "<now>"
       },
-      "status": "partial",
+      "status": "failed",
       "trigger": "reconcile",
       "type": "inventory",
-      "unmatched": [
-       {
-        "parentCode": "P7-A",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-A-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-M",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-M-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-N",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-N-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-2",
-        "tone": "red"
-       }
-      ],
+      "unmatched": [],
       "updatedAt": {
        "$date": "<now>"
       }
@@ -18768,7 +18674,7 @@
       "lastSyncAt": {
        "$date": "<now>"
       },
-      "lastSyncStatus": "done",
+      "lastSyncStatus": "failed",
       "ownerEmail": "bob@example.com",
       "ownerSub": "auth0|bob",
       "refreshTokenEnc": "enc(shprt_1)",
@@ -19693,7 +19599,7 @@
        "createdVariants": 0,
        "failed": 0,
        "imagesPushed": 0,
-       "inScope": 6,
+       "inScope": 0,
        "locationsActivated": 0,
        "matched": 0,
        "optionValuesFixed": 0,
@@ -19702,72 +19608,27 @@
        "publishedProducts": 0,
        "pushed": 0,
        "salesLeft": 0,
-       "unmatched": 6,
+       "unmatched": 0,
        "variantImagesLinked": 0
       },
       "createdAt": {
        "$date": "<now>"
       },
-      "error": null,
+      "error": "This store's account has no access to: feed feed_p7. Remove the source from the store, or ask the owner of the source to share it.",
       "errors": [],
       "finishedAt": {
        "$date": "<now>"
       },
       "scopeIds": null,
-      "scopes": [
-       {
-        "locationId": "gid://shopify/Location/1",
-        "ownership": "stock_only",
-        "products": 6,
-        "source": "Point-7",
-        "type": "own_source"
-       }
-      ],
+      "scopes": [],
       "shopDomain": "bob-store.myshopify.com",
       "startedAt": {
        "$date": "<now>"
       },
-      "status": "partial",
+      "status": "failed",
       "trigger": "feed",
       "type": "inventory",
-      "unmatched": [
-       {
-        "parentCode": "P7-A",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-A-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-M",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-M-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-N",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-N-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-Z",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-Z-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-2",
-        "tone": "red"
-       }
-      ],
+      "unmatched": [],
       "updatedAt": {
        "$date": "<now>"
       }

@@ -21,6 +21,23 @@ const tasks = {
         }
     },
 
+    /** Different accounts (or one account) taking the same shop at the same moment, each in its own way. */
+    async takeShop({ shopDomain, ways, name, claimTokenHash, one }) {
+        const service = require('../../src/services/shopify/shopifyConnection.service');
+        const pending = await repositories.connections.findPending(shopDomain, claimTokenHash);
+        const how = {
+            claim: (ownerSub) => service.claimPendingConnection({ shopDomain, claimTokenHash, ownerSub }),
+            token: (ownerSub) => service.upsertCustomAppConnection({ shopDomain, ownerSub, accessToken: `token-${ownerSub}` }),
+            oauth: (ownerSub) => service.upsertConnection({ shopDomain, ownerSub, accessToken: `token-${ownerSub}` }),
+            ownApp: (ownerSub) => service.upsertCustomOAuthConnection({ shopDomain, ownerSub, accessToken: `token-${ownerSub}`, appClientId: 'a', appClientSecret: 's' }),
+            drop: async () => { await service.deletePending(pending._id); throw Object.assign(new Error(), { code: 'dropped' }); }
+        };
+        return Promise.all(shuffled(ways).map((way, i) => {
+            const ownerSub = one ?? `${name}-${i}`;
+            return how[way](ownerSub).then(() => ({ ownerSub, way, ok: true }), (error) => ({ ownerSub, way, code: error.code }));
+        }));
+    },
+
     async catalogue({ codes, name }) {
         await Promise.all([
             repositories.products.upsertByCode(shuffled(codes).map((code) => ({ code, product_name: code, by: name }))),

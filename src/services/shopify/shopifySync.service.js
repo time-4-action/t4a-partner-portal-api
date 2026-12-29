@@ -11,6 +11,7 @@ const queue = require('./shopifyQueue.service');
 const { graphqlRequest, publishToPublications, unpublishFromPublications, listPublications, listLocations, findExistingIds } = require('./shopifyGraphql.service');
 const externalProducts = require('../external/externalProducts.service');
 const ownSource = require('../external/ownSource.service');
+const { assertSourcesAllowed } = require('../sourceAccess.service');
 const { ensureFeedCategorized } = require('../ai/categoryIdentification.service');
 const { normalizePriceFactor, toMoneyString } = require('./priceFactor.util');
 const { normalizePriceRounding, applyPriceRounding } = require('./priceRounding.util');
@@ -2133,6 +2134,11 @@ async function executeRun(connection, job, token) {
         if (!scopeList.length) {
             throw Object.assign(new Error(job.scopeIds ? 'The requested source is not on this connection or is switched off' : 'No "Products to sync" source selected'), { code: 'NO_EXPORT_CONFIG' });
         }
+
+        // The store's owner must be allowed to use every source of this run. One that is not stops the
+        // whole run here, before anything is read, categorized or sent: going on without it would look
+        // like products that were taken away.
+        await assertSourcesAllowed(connection, scopeList);
 
         // Build each scope target: resolve its source (products + items) and validate its location.
         // A bad scope (no location / missing export config) is recorded and skipped so the OTHER

@@ -69,8 +69,14 @@ async function touchLastActive(ownerSub, email = null) {
     }
 }
 
+/** The email a partner last signed in with, or null. */
+async function getPartnerEmail(ownerSub) {
+    return (await activity.findPartner(ownerSub))?.email || null;
+}
+
 module.exports = {
     EVENT_TYPES,
     recordActivity,
-    touchLastActive
+    touchLastActive,
+    getPartnerEmail
 };

@@ -36,16 +36,19 @@ async function deleteByFeed(feedId) {
     return res.deletedCount || 0;
 }
 
-/** Products of the given feeds plus any product already in the category set, in name order. */
-function listForOverview(exportId, feedIds) {
+/** Only rows of these feeds; null means every feed. */
+const inFeeds = (visible) => (visible ? { feedId: { $in: visible } } : {});
+
+/** Products of the given feeds plus any product already in the category set, in name order, as far as they are visible. */
+function listForOverview(exportId, feedIds, visible = null) {
     return col().find(
-        { active: { $ne: false }, $or: [...(feedIds.length ? [{ feedId: { $in: feedIds } }] : []), { 'ai_categories.exportId': exportId }] },
+        { active: { $ne: false }, ...inFeeds(visible), $or: [...(feedIds.length ? [{ feedId: { $in: feedIds } }] : []), { 'ai_categories.exportId': exportId }] },
         { projection: { ...OVERVIEW_FIELDS, feedId: 1, vendor: 1 } }
     ).sort({ product_name: 1 }).toArray();
 }
 
 const findFirstNamed = (feedId) => col().findOne({ ...NAMED, feedId }, { sort: { product_name: 1 } });
-const listByCodes = (feedIds, codes) => col().find({ feedId: { $in: feedIds }, code: { $in: codes } }, { projection: FACT_FIELDS }).toArray();
+const listByCodes = (ownerSub, feedIds, codes) => col().find({ feedId: { $in: feedIds }, ownerSub, code: { $in: codes } }, { projection: FACT_FIELDS }).toArray();
 
 /**
  * Products without a current category in the set: none at all, or one made from other content than
@@ -73,6 +76,6 @@ async function replaceAiCategories(feedId, entries) {
 module.exports = {
     upsertMany, zeroStockMissingFromRun, delistMissingFromRun, listPublished, listByFeed, countByFeed, deleteByFeed,
     listForOverview, findFirstNamed, listByCodes, listNeedingAiCategory, replaceAiCategories,
-    replaceAiCategory: (id, exportId, category) => replaceAiCategory(col(), oid(id), exportId, category),
-    clearAiCategories: (exportId) => clearAiCategories(col(), exportId)
+    replaceAiCategory: (id, exportId, category, visible = null) => replaceAiCategory(col(), oid(id), exportId, category, inFeeds(visible)),
+    clearAiCategories: (exportId, visible = null) => clearAiCategories(col(), exportId, inFeeds(visible))
 };

@@ -105,3 +105,52 @@ test('the run progress of one key stays one row', async () => {
     await calls('aiRuns', 'setProgress', ['set1', { status: 'running' }]);
     assert.equal((await sql`SELECT count(*)::int AS n FROM ai_categorization_runs`)[0].n, 1);
 });
+
+const SHOP = 'one.example.com';
+const PENDING = { shopDomain: SHOP, ownerSub: null, status: 'pending', claimTokenHash: 'h', authMethod: 'custom_oauth', appClientId: 'app', appClientSecretEnc: 'enc-secret', accessTokenEnc: 'enc-token', config: {} };
+const uninstalled = (ownerSub) => ({ shopDomain: SHOP, ownerSub, status: 'uninstalled', accessTokenEnc: null, config: { titlePrefix: ownerSub } });
+/** Runs `takeShop` in every process on a fresh shop, several rounds, and hands each outcome to `check`. */
+async function takeShop(options, docs, check, rounds = 5) {
+    for (let i = 0; i < rounds; i++) {
+        await backend.clear();
+        await backend.seed('shopify_connections', docs);
+        const answers = (await together('takeShop', (name) => ({ shopDomain: SHOP, claimTokenHash: 'h', name, ...options }))).flat();
+        check(answers, await repositories.connections.listByShop(SHOP));
+    }
+}
+
+test('of many accounts claiming a store at once exactly one gets it', { timeout: 120_000 }, async () => {
+    // One of them had the store before, so its claim goes onto the row it already has.
+    await takeShop({ ways: Array(6).fill('claim') }, [PENDING, uninstalled('p0-0')], (answers, rows) => {
+        const won = answers.filter((a) => a.ok);
+        assert.equal(won.length, 1);
+        assert.deepEqual([...new Set(answers.filter((a) => !a.ok).map((a) => a.code))], ['NOT_FOUND']);
+        const [active, ...more] = rows.filter((r) => r.status === 'active');
+        assert.equal(more.length, 0);
+        assert.deepEqual([active.ownerSub, active.authMethod, active.appClientId, active.appClientSecretEnc, active.accessTokenEnc], [won[0].ownerSub, 'custom_oauth', 'app', 'enc-secret', 'enc-token']);
+        assert.equal(rows.filter((r) => r.status === 'pending').length, 0);
+    });
+});
+
+test('a store linked in several ways at once ends up with one account', { timeout: 120_000 }, async () => {
+    await takeShop({ ways: ['claim', 'token', 'oauth', 'ownApp', 'claim'] }, [PENDING], (answers, rows) => {
+        const won = answers.filter((a) => a.ok);
+        assert.equal(won.length, 1, JSON.stringify(won));
+        assert.deepEqual(rows.filter((r) => r.status === 'active').map((r) => r.ownerSub), [won[0].ownerSub]);
+        for (const a of answers.filter((x) => !x.ok)) assert.ok(['NOT_FOUND', 'STORE_IN_USE'].includes(a.code), JSON.stringify(a));
+    });
+});
+
+test('one account claiming twice at once is told yes every time and has one row', { timeout: 120_000 }, async () => {
+    await takeShop({ ways: Array(6).fill('claim'), one: 'ana' }, [PENDING], (answers, rows) => {
+        assert.ok(answers.every((a) => a.ok), JSON.stringify(answers));
+        assert.deepEqual(rows.map((r) => [r.ownerSub, r.status]), [['ana', 'active']]);
+    });
+});
+
+test('a claim and a decline at once never remove a store that somebody was given', { timeout: 120_000 }, async () => {
+    await takeShop({ ways: ['claim', 'drop', 'drop'] }, [PENDING], (answers, rows) => {
+        const won = answers.filter((a) => a.ok);
+        assert.deepEqual(rows.map((r) => [r.ownerSub, r.status]), won.map((a) => [a.ownerSub, 'active']));
+    });
+});

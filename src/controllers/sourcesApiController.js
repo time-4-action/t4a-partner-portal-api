@@ -14,7 +14,7 @@ function handleError(res, error) {
         if (error.fieldErrors?.length) body.errors = error.fieldErrors;
         return res.status(error.status).json(body);
     }
-    const status = error.code === 'NOT_FOUND' ? 404 : error.code === 'INVALID_ID' ? 400 : 500;
+    const status = { NOT_FOUND: 404, INVALID_ID: 400, FORBIDDEN: 403 }[error.code] || 500;
     if (status === 500) console.error('[sources-api] error:', error);
     return res.status(status).json({ error: { code: error.code || 'server_error', message: status === 500 ? 'The export portal hit an error.' : error.message } });
 }

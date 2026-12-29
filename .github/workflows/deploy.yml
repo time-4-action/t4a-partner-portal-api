@@ -163,6 +163,14 @@ jobs:
               [ "$RUNNING" = "$SHA" ]
             }
 
+            # This log is public, so a failed deploy prints the state of the container and
+            # never its output. Read that on the server.
+            container_state() {
+              CID=$(docker compose ps -aq $SVC 2>/dev/null | head -n 1)
+              [ -n "$CID" ] || { echo "no container"; return 0; }
+              docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} started={{.State.StartedAt}}{{if .State.Health}} health={{.State.Health.Status}}{{end}}' "$CID" || true
+            }
+
             # The pull logs in with this job's GITHUB_TOKEN, which expires when
             # the job ends, and logs out again on every exit: the VM keeps no
             # registry credential. Rollback needs none, the previous image is local.
@@ -185,7 +193,7 @@ jobs:
             fi
 
             echo "deploy of $NEW failed"
-            docker compose logs --tail=50 $SVC
+            container_state
 
             if [ -z "$PREV" ] || [ "$PREV" = "$NEW" ]; then
               echo "no previous image to roll back to"
@@ -198,7 +206,7 @@ jobs:
               echo "rolled back to $PREV"
             else
               echo "rollback is not healthy either"
-              docker compose logs --tail=50 $SVC
+              container_state
             fi
             exit 1
 

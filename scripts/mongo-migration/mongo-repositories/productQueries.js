@@ -7,16 +7,16 @@ const NAMED = { active: { $ne: false }, product_name: { $nin: [null, ''] } };
  * Replaces the product's category in one category set; `category` null only removes it.
  * @returns {Promise<Object|null>} `_id`, `code` and `ai_categories`, or null when there is no such product
  */
-async function replaceAiCategory(col, _id, exportId, category) {
+async function replaceAiCategory(col, _id, exportId, category, where = {}) {
     const result = { returnDocument: 'after', projection: { _id: 1, code: 1, ai_categories: 1 } };
-    const removed = await col.findOneAndUpdate({ _id }, { $pull: { ai_categories: { exportId } } }, result);
+    const removed = await col.findOneAndUpdate({ _id, ...where }, { $pull: { ai_categories: { exportId } } }, result);
     if (!removed || !category) return removed;
     return col.findOneAndUpdate({ _id }, { $push: { ai_categories: category } }, result);
 }
 
 /** Removes one category set from every product. @returns {Promise<number>} products changed */
-async function clearAiCategories(col, exportId) {
-    const res = await col.updateMany({ 'ai_categories.exportId': exportId }, { $pull: { ai_categories: { exportId } } });
+async function clearAiCategories(col, exportId, where = {}) {
+    const res = await col.updateMany({ ...where, 'ai_categories.exportId': exportId }, { $pull: { ai_categories: { exportId } } });
     return res.modifiedCount || 0;
 }
 

@@ -608,7 +608,7 @@
    {
     "DELETE /api/product/ai-categories/export/6a0000000000000000000002": {
      "body": {
-      "modified": 2,
+      "modified": 1,
       "success": true
      },
      "status": 200
@@ -828,15 +828,6 @@
         "sourceName": "Point-7",
         "sourceType": "own_source",
         "token": "p7-a"
-       },
-       {
-        "_id": "6a0000000000000000000207",
-        "aiCategory": null,
-        "code": "P7-Z",
-        "product_name": "Ext P7-Z",
-        "sourceName": "feed_other",
-        "sourceType": "own_source",
-        "token": "p7-z"
        },
        {
         "_id": "6a0000000000000000000204",
@@ -1269,61 +1260,6 @@
       ],
       "token": "p7-m",
       "vendor": "Point-7"
-     },
-     {
-      "_id": "6a0000000000000000000207",
-      "active": true,
-      "ai_categories": [],
-      "categories": [
-       "Sails"
-      ],
-      "child_products": [
-       {
-        "code": "P7-Z-1",
-        "ean_code": null,
-        "images": [],
-        "pricelist": [
-         {
-          "name": "Point-7 Feed",
-          "price": 100,
-          "valid_from": "2025-11-01T10:00:00.000Z",
-          "vat": 22
-         }
-        ],
-        "product_name": "P7-Z-1",
-        "published": true,
-        "size": "",
-        "stock_amount": 5,
-        "token": "p7-z-1"
-       }
-      ],
-      "code": "P7-Z",
-      "contentHash": "h7",
-      "createdAt": {
-       "$date": "2025-10-01T00:00:00.000Z"
-      },
-      "detailed_description": "<p>Sail &amp; mast</p>",
-      "ean_code": null,
-      "externalId": "P7-Z",
-      "feedId": "feed_other",
-      "imageHash": "i",
-      "images": [],
-      "importRunId": "imp_old",
-      "importedAt": {
-       "$date": "2025-11-02T00:00:00.000Z"
-      },
-      "ownerSub": "auth0|bob",
-      "pricelist": [],
-      "product_name": "Ext P7-Z",
-      "published": true,
-      "short_description": "",
-      "source": "own:feed_other",
-      "stock_amount": 0,
-      "tags": [
-       "wave"
-      ],
-      "token": "p7-z",
-      "vendor": null
      }
     ]
    }
@@ -1649,7 +1585,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-pk_live_key",
          "keyPrefix": "pk_live_key",
          "lastUsedAt": null,
@@ -1659,7 +1594,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-pk_revoked",
          "keyPrefix": "pk_revoked",
          "lastUsedAt": null,
@@ -1706,45 +1640,17 @@
    {
     "PUT /api/export/custom-export/6a0000000000000000000013": {
      "body": {
-      "code": "DUPLICATE_NAME",
-      "error": "Export with this name already exists",
-      "success": false
+      "message": "This export is shared by all partners. Only Time 4 Action can change it."
      },
-     "status": 409
+     "status": 403
     }
    },
    {
     "PUT /api/export/custom-export/6a0000000000000000000013": {
      "body": {
-      "data": {
-       "_id": "6a0000000000000000000013",
-       "description": null,
-       "filters": {
-        "aiCategory": "all",
-        "aiExportId": "all",
-        "category": "all",
-        "excludeCloseOut": false,
-        "imageFilter": "all",
-        "maxPrice": "",
-        "minPrice": "",
-        "search": "",
-        "showNew": false,
-        "showRecommended": false,
-        "stockStatus": "all"
-       },
-       "isActive": true,
-       "name": "Legacy ownerless",
-       "preset": "detailed",
-       "pricelistPriority": [],
-       "selectedFields": [
-        "variant_title",
-        "sku"
-       ],
-       "updatedAt": "<now>"
-      },
-      "success": true
+      "message": "This export is shared by all partners. Only Time 4 Action can change it."
      },
-     "status": 200
+     "status": 403
     }
    },
    {
@@ -1922,7 +1828,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -1932,7 +1837,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -2030,7 +1934,6 @@
        },
        {
         "_id": "6a0000000000000000000013",
-        "description": null,
         "filters": {
          "aiCategory": "all",
          "aiExportId": "all",
@@ -2051,17 +1954,14 @@
         "selectedFields": [
          "variant_title",
          "sku"
-        ],
-        "updatedAt": "<now>"
+        ]
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -2413,34 +2313,6 @@
       "selectedFields": [
        "sku",
        "price"
-      ],
-      "updatedAt": {
-       "$date": "<now>"
-      }
-     },
-     {
-      "_id": "6a0000000000000000000013",
-      "description": null,
-      "filters": {
-       "aiCategory": "all",
-       "aiExportId": "all",
-       "category": "all",
-       "excludeCloseOut": false,
-       "imageFilter": "all",
-       "maxPrice": "",
-       "minPrice": "",
-       "search": "",
-       "showNew": false,
-       "showRecommended": false,
-       "stockStatus": "all"
-      },
-      "isActive": true,
-      "name": "Legacy ownerless",
-      "preset": "detailed",
-      "pricelistPriority": [],
-      "selectedFields": [
-       "variant_title",
-       "sku"
       ],
       "updatedAt": {
        "$date": "<now>"
@@ -2824,20 +2696,9 @@
    {
     "POST /api/export/custom-export/6a0000000000000000000013/keys": {
      "body": {
-      "data": {
-       "createdAt": "<now>",
-       "createdBy": "auth0|stranger",
-       "isActive": true,
-       "keyId": "<uuid>",
-       "keyPrefix": "pk_<key>",
-       "lastUsedAt": null,
-       "name": "On a legacy document",
-       "rawKey": "pk_<key>"
-      },
-      "success": true,
-      "warning": "Save this key — it will not be shown again."
+      "message": "This export is shared by all partners. Only Time 4 Action can change it."
      },
-     "status": 201
+     "status": 403
     }
    },
    {
@@ -2887,40 +2748,10 @@
      "body": {
       "data": {
        "_id": "6a0000000000000000000011",
-       "accessList": [
-        {
-         "email": "bob@example.com",
-         "grantedAt": "<now>",
-         "grantedBy": "auth0|alice",
-         "sub": "auth0|bob"
-        }
-       ],
        "aiLeafMode": {
         "ai_category_names": false,
         "ai_tags": false
        },
-       "apiKeys": [
-        {
-         "createdAt": "<now>",
-         "createdBy": "auth0|alice",
-         "isActive": false,
-         "keyHash": "<hash64>",
-         "keyId": "<uuid>",
-         "keyPrefix": "pk_<key>",
-         "lastUsedAt": "<now>",
-         "name": "Robot"
-        },
-        {
-         "createdAt": "<now>",
-         "createdBy": "auth0|alice",
-         "isActive": true,
-         "keyHash": "<hash64>",
-         "keyId": "<uuid>",
-         "keyPrefix": "pk_<key>",
-         "lastUsedAt": null,
-         "name": "API Key"
-        }
-       ],
        "createdAt": "2025-03-01T00:00:00.000Z",
        "createdBy": null,
        "description": null,
@@ -3020,24 +2851,17 @@
    {
     "POST /api/export/custom-export/6a0000000000000000000013/access": {
      "body": {
-      "data": {
-       "email": "x@example.com",
-       "grantedAt": "<now>",
-       "grantedBy": "auth0|stranger",
-       "sub": null
-      },
-      "success": true
+      "message": "This export is shared by all partners. Only Time 4 Action can change it."
      },
-     "status": 201
+     "status": 403
     }
    },
    {
     "DELETE /api/export/custom-export/6a0000000000000000000016/access/x%40example.com": {
      "body": {
-      "message": "Access revoked",
-      "success": true
+      "message": "This export is shared by all partners. Only Time 4 Action can change it."
      },
-     "status": 200
+     "status": 403
     }
    }
   ],
@@ -3132,54 +2956,6 @@
       "updatedAt": {
        "$date": "2025-03-01T00:00:00.000Z"
       }
-     },
-     {
-      "_id": "6a0000000000000000000013",
-      "accessList": [
-       {
-        "email": "x@example.com",
-        "grantedAt": {
-         "$date": "<now>"
-        },
-        "grantedBy": "auth0|stranger",
-        "sub": null
-       }
-      ],
-      "apiKeys": [
-       {
-        "createdAt": {
-         "$date": "<now>"
-        },
-        "createdBy": "auth0|stranger",
-        "isActive": true,
-        "keyHash": "<hash64>",
-        "keyId": "<uuid>",
-        "keyPrefix": "pk_<key>",
-        "lastUsedAt": null,
-        "name": "On a legacy document"
-       }
-      ],
-      "filters": {
-       "aiCategory": "all",
-       "aiExportId": "all",
-       "category": "all",
-       "excludeCloseOut": false,
-       "imageFilter": "all",
-       "maxPrice": "",
-       "minPrice": "",
-       "search": "",
-       "showNew": false,
-       "showRecommended": false,
-       "stockStatus": "all"
-      },
-      "isActive": true,
-      "name": "Legacy ownerless",
-      "preset": "detailed",
-      "pricelistPriority": [],
-      "selectedFields": [
-       "variant_title",
-       "sku"
-      ]
      }
     ]
    },
@@ -7463,7 +7239,7 @@
       "lastSyncAt": {
        "$date": "<now>"
       },
-      "lastSyncStatus": "done",
+      "lastSyncStatus": "failed",
       "ownerEmail": "bob@example.com",
       "ownerSub": "auth0|bob",
       "refreshTokenEnc": "enc(shprt_1)",
@@ -7913,7 +7689,7 @@
        "createdVariants": 0,
        "failed": 0,
        "imagesPushed": 0,
-       "inScope": 6,
+       "inScope": 0,
        "locationsActivated": 0,
        "matched": 0,
        "optionValuesFixed": 0,
@@ -7922,72 +7698,27 @@
        "publishedProducts": 0,
        "pushed": 0,
        "salesLeft": 0,
-       "unmatched": 6,
+       "unmatched": 0,
        "variantImagesLinked": 0
       },
       "createdAt": {
        "$date": "<now>"
       },
-      "error": null,
+      "error": "This store's account has no access to: feed feed_p7. Remove the source from the store, or ask the owner of the source to share it.",
       "errors": [],
       "finishedAt": {
        "$date": "<now>"
       },
       "scopeIds": null,
-      "scopes": [
-       {
-        "locationId": "gid://shopify/Location/1",
-        "ownership": "stock_only",
-        "products": 6,
-        "source": "Point-7",
-        "type": "own_source"
-       }
-      ],
+      "scopes": [],
       "shopDomain": "bob-store.myshopify.com",
       "startedAt": {
        "$date": "<now>"
       },
-      "status": "partial",
+      "status": "failed",
       "trigger": "pnv",
       "type": "inventory",
-      "unmatched": [
-       {
-        "parentCode": "P7-A",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-A-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-M",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-M-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-N",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-N-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-Z",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-Z-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-2",
-        "tone": "red"
-       }
-      ],
+      "unmatched": [],
       "updatedAt": {
        "$date": "<now>"
       }
@@ -10031,7 +9762,7 @@
       "lastSyncAt": {
        "$date": "<now>"
       },
-      "lastSyncStatus": "done",
+      "lastSyncStatus": "failed",
       "ownerEmail": "bob@example.com",
       "ownerSub": "auth0|bob",
       "refreshTokenEnc": "enc(shprt_1)",
@@ -10374,7 +10105,7 @@
        "createdVariants": 0,
        "failed": 0,
        "imagesPushed": 0,
-       "inScope": 6,
+       "inScope": 0,
        "locationsActivated": 0,
        "matched": 0,
        "optionValuesFixed": 0,
@@ -10383,72 +10114,27 @@
        "publishedProducts": 0,
        "pushed": 0,
        "salesLeft": 0,
-       "unmatched": 6,
+       "unmatched": 0,
        "variantImagesLinked": 0
       },
       "createdAt": {
        "$date": "<now>"
       },
-      "error": null,
+      "error": "This store's account has no access to: feed feed_p7. Remove the source from the store, or ask the owner of the source to share it.",
       "errors": [],
       "finishedAt": {
        "$date": "<now>"
       },
       "scopeIds": null,
-      "scopes": [
-       {
-        "locationId": "gid://shopify/Location/1",
-        "ownership": "stock_only",
-        "products": 6,
-        "source": "Point-7",
-        "type": "own_source"
-       }
-      ],
+      "scopes": [],
       "shopDomain": "bob-store.myshopify.com",
       "startedAt": {
        "$date": "<now>"
       },
-      "status": "partial",
+      "status": "failed",
       "trigger": "pnv",
       "type": "inventory",
-      "unmatched": [
-       {
-        "parentCode": "P7-A",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-A-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-M",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-M-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-N",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-N-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "P7-Z",
-        "reason": "No SKU / barcode match in store",
-        "sku": "P7-Z-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-1",
-        "tone": "red"
-       },
-       {
-        "parentCode": "p7-lower",
-        "reason": "No SKU / barcode match in store",
-        "sku": "p7-lower-2",
-        "tone": "red"
-       }
-      ],
+      "unmatched": [],
       "updatedAt": {
        "$date": "<now>"
       }
@@ -10612,26 +10298,7 @@
    {
     "GET /api/export/exports/6a0000000000000000000001/ai-status": {
      "body": {
-      "feeds": [
-       {
-        "feedId": "feed_other",
-        "run": {
-         "batch": 1,
-         "categorized": 1,
-         "error": null,
-         "exportId": "6a0000000000000000000001:feed_other",
-         "feedId": "feed_other",
-         "finishedAt": "<now>",
-         "processed": 1,
-         "setId": "6a0000000000000000000001",
-         "startedAt": "<now>",
-         "status": "done",
-         "total": 1,
-         "totalBatches": 1,
-         "updatedAt": "<now>"
-        }
-       }
-      ],
+      "feeds": [],
       "run": {
        "batch": 1,
        "categorized": 5,
@@ -10653,26 +10320,7 @@
    {
     "GET /api/export/exports/6a0000000000000000000002/ai-status": {
      "body": {
-      "feeds": [
-       {
-        "feedId": "feed_other",
-        "run": {
-         "batch": 1,
-         "categorized": 0,
-         "error": "model down",
-         "exportId": "6a0000000000000000000002:feed_other",
-         "feedId": "feed_other",
-         "finishedAt": "<now>",
-         "processed": 1,
-         "setId": "6a0000000000000000000002",
-         "startedAt": "<now>",
-         "status": "failed",
-         "total": 1,
-         "totalBatches": 1,
-         "updatedAt": "<now>"
-        }
-       }
-      ],
+      "feeds": [],
       "run": {
        "batch": 1,
        "categorized": 0,
@@ -12668,10 +12316,80 @@
    },
    {
     "installed brand-new": {
-     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify?shopify=connected&shop=brand-new.myshopify.com",
-     "location": "https://portal.example.test/integrations/shopify?shopify=connected&shop=brand-new.myshopify.com",
+     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify?shop=brand-new.myshopify.com&claim=<hash64>",
+     "location": "https://portal.example.test/integrations/shopify?shop=brand-new.myshopify.com&claim=<hash64>",
      "status": 302,
      "type": "text/plain; charset=utf-8"
+    }
+   },
+   {
+    "claim brand-new": {
+     "body": {
+      "code": "FORBIDDEN",
+      "error": "This connection was started from another portal account. Connect the store from your own account.",
+      "success": false
+     },
+     "status": 403
+    }
+   },
+   {
+    "claim brand-new": {
+     "body": {
+      "connection": {
+       "_id": "<id>",
+       "appClientId": null,
+       "authMethod": "oauth",
+       "config": {
+        "compareAtPricelist": null,
+        "existingSalePolicy": "overwrite",
+        "exportConfigId": null,
+        "futureDatedGuard": true,
+        "ownership": "stock_only",
+        "priceFactor": 1,
+        "priceFields": "price_and_compare_at",
+        "priceRounding": {
+         "alwaysAdvance": false,
+         "enabled": false,
+         "mode": "up",
+         "offset": 9,
+         "step": 10
+        },
+        "priceVatMode": "inclusive",
+        "pricelistPriority": [],
+        "publicationIds": [],
+        "reviewNewProducts": false,
+        "syncDescriptions": false,
+        "syncImages": false,
+        "syncNewProducts": false,
+        "syncPrices": false,
+        "syncStock": true,
+        "syncTags": true,
+        "titlePrefix": ""
+       },
+       "connected": true,
+       "createdAt": "<now>",
+       "installedAt": "<now>",
+       "lastSyncAt": null,
+       "lastSyncStatus": null,
+       "ownerEmail": "alice@example.com",
+       "ownerSub": "auth0|alice",
+       "refreshTokenExpiresAt": "<now>",
+       "scopes": [
+        "read_products",
+        "write_products",
+        "read_publications"
+       ],
+       "shopCurrency": "EUR",
+       "shopDomain": "brand-new.myshopify.com",
+       "shopName": "Fake shop",
+       "shopifyLocationId": null,
+       "status": "active",
+       "tokenExpiresAt": "<now>",
+       "updatedAt": "<now>"
+      },
+      "success": true
+     },
+     "status": 200
     }
    },
    {
@@ -12684,18 +12402,86 @@
    },
    {
     "installed alice-one": {
-     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify?shopify=connected&shop=alice-one.myshopify.com",
-     "location": "https://portal.example.test/integrations/shopify?shopify=connected&shop=alice-one.myshopify.com",
+     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify?shopify=error&reason=STORE_IN_USE",
+     "location": "https://portal.example.test/integrations/shopify?shopify=error&reason=STORE_IN_USE",
      "status": 302,
      "type": "text/plain; charset=utf-8"
     }
    },
    {
     "installed gone": {
-     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify?shopify=connected&shop=gone.myshopify.com",
-     "location": "https://portal.example.test/integrations/shopify?shopify=connected&shop=gone.myshopify.com",
+     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify?shop=gone.myshopify.com&claim=<hash64>",
+     "location": "https://portal.example.test/integrations/shopify?shop=gone.myshopify.com&claim=<hash64>",
      "status": 302,
      "type": "text/plain; charset=utf-8"
+    }
+   },
+   {
+    "claim gone": {
+     "body": {
+      "code": "FORBIDDEN",
+      "error": "This connection was started from another portal account. Connect the store from your own account.",
+      "success": false
+     },
+     "status": 403
+    }
+   },
+   {
+    "claim gone": {
+     "body": {
+      "connection": {
+       "_id": "6a0000000000000000000024",
+       "authMethod": "oauth",
+       "config": {
+        "compareAtPricelist": null,
+        "existingSalePolicy": "overwrite",
+        "exportConfigId": null,
+        "futureDatedGuard": true,
+        "ownership": "stock_only",
+        "priceFactor": 1,
+        "priceFields": "price_and_compare_at",
+        "priceRounding": {
+         "alwaysAdvance": false,
+         "enabled": false,
+         "mode": "up",
+         "offset": 0,
+         "step": 1
+        },
+        "priceVatMode": "inclusive",
+        "pricelistPriority": [],
+        "publicationIds": [],
+        "reviewNewProducts": false,
+        "syncDescriptions": false,
+        "syncImages": false,
+        "syncNewProducts": false,
+        "syncPrices": false,
+        "syncStock": true,
+        "syncTags": true,
+        "titlePrefix": ""
+       },
+       "connected": true,
+       "installedAt": "2025-01-01T00:00:00.000Z",
+       "lastSyncAt": null,
+       "lastSyncStatus": null,
+       "ownerEmail": "alice@example.com",
+       "ownerSub": "auth0|alice",
+       "refreshTokenExpiresAt": "<now>",
+       "scopes": [
+        "read_products",
+        "write_products",
+        "read_publications"
+       ],
+       "shopCurrency": "EUR",
+       "shopDomain": "gone.myshopify.com",
+       "shopName": "Fake shop",
+       "shopifyLocationId": "gid://shopify/Location/1",
+       "status": "active",
+       "tokenExpiresAt": "<now>",
+       "updatedAt": "<now>"
+      },
+      "success": true
+     },
+     "status": 200
     }
    },
    {
@@ -12737,6 +12523,8 @@
      "body": {
       "connection": {
        "_id": "<id>",
+       "appClientId": null,
+       "authMethod": "oauth",
        "config": {
         "compareAtPricelist": null,
         "existingSalePolicy": "overwrite",
@@ -12795,6 +12583,8 @@
      "body": {
       "connection": {
        "_id": "<id>",
+       "appClientId": null,
+       "authMethod": "oauth",
        "config": {
         "compareAtPricelist": null,
         "existingSalePolicy": "overwrite",
@@ -12851,120 +12641,21 @@
    {
     "POST /api/export/shopify/connection/claim": {
      "body": {
-      "connection": {
-       "_id": "6a0000000000000000000021",
-       "authMethod": "custom_app",
-       "config": {
-        "compareAtPricelist": null,
-        "existingSalePolicy": "overwrite",
-        "exportConfigId": "6a0000000000000000000011",
-        "futureDatedGuard": true,
-        "ownership": "stock_only",
-        "priceFactor": 1,
-        "priceFields": "price_and_compare_at",
-        "priceRounding": {
-         "alwaysAdvance": false,
-         "enabled": false,
-         "mode": "up",
-         "offset": 0,
-         "step": 1
-        },
-        "priceVatMode": "inclusive",
-        "pricelistPriority": [],
-        "publicationIds": [],
-        "reviewNewProducts": false,
-        "syncDescriptions": false,
-        "syncImages": false,
-        "syncNewProducts": false,
-        "syncPrices": false,
-        "syncStock": true,
-        "syncTags": true,
-        "titlePrefix": ""
-       },
-       "connected": true,
-       "displayName": "Second",
-       "installedAt": "2024-12-01T00:00:00.000Z",
-       "lastSyncAt": "2025-06-30T00:00:00.000Z",
-       "lastSyncStatus": "failed",
-       "ownerEmail": "alice@example.com",
-       "ownerSub": "auth0|alice",
-       "refreshTokenExpiresAt": null,
-       "scopes": [
-        "read_products",
-        "write_products",
-        "read_publications",
-        "write_publications"
-       ],
-       "shopCurrency": "EUR",
-       "shopDomain": "alice-two.myshopify.com",
-       "shopName": "Shop alice-two.myshopify.com",
-       "shopifyLocationId": "gid://shopify/Location/1",
-       "status": "active",
-       "tokenExpiresAt": null,
-       "updatedAt": "2025-06-01T00:00:00.000Z"
-      },
-      "success": true
+      "code": "BAD_REQUEST",
+      "error": "shop and claimToken are required",
+      "success": false
      },
-     "status": 200
+     "status": 400
     }
    },
    {
     "POST /api/export/shopify/connection/claim": {
      "body": {
-      "connection": {
-       "_id": "6a0000000000000000000021",
-       "authMethod": "oauth",
-       "config": {
-        "compareAtPricelist": null,
-        "existingSalePolicy": "overwrite",
-        "exportConfigId": "6a0000000000000000000011",
-        "futureDatedGuard": true,
-        "ownership": "stock_only",
-        "priceFactor": 1,
-        "priceFields": "price_and_compare_at",
-        "priceRounding": {
-         "alwaysAdvance": false,
-         "enabled": false,
-         "mode": "up",
-         "offset": 0,
-         "step": 1
-        },
-        "priceVatMode": "inclusive",
-        "pricelistPriority": [],
-        "publicationIds": [],
-        "reviewNewProducts": false,
-        "syncDescriptions": false,
-        "syncImages": false,
-        "syncNewProducts": false,
-        "syncPrices": false,
-        "syncStock": true,
-        "syncTags": true,
-        "titlePrefix": ""
-       },
-       "connected": true,
-       "displayName": "Second",
-       "installedAt": "2024-12-01T00:00:00.000Z",
-       "lastSyncAt": "2025-06-30T00:00:00.000Z",
-       "lastSyncStatus": "failed",
-       "ownerEmail": "alice@example.com",
-       "ownerSub": "auth0|alice",
-       "refreshTokenExpiresAt": "<now>",
-       "scopes": [
-        "read_products",
-        "write_products",
-        "read_publications"
-       ],
-       "shopCurrency": "EUR",
-       "shopDomain": "alice-two.myshopify.com",
-       "shopName": "Fake shop",
-       "shopifyLocationId": "gid://shopify/Location/1",
-       "status": "active",
-       "tokenExpiresAt": "<now>",
-       "updatedAt": "<now>"
-      },
-      "success": true
+      "code": "BAD_REQUEST",
+      "error": "shop and claimToken are required",
+      "success": false
      },
-     "status": 200
+     "status": 400
     }
    },
    {
@@ -12999,7 +12690,7 @@
       "connections": [
        {
         "_id": "6a0000000000000000000021",
-        "authMethod": "oauth",
+        "authMethod": "custom_app",
         "config": {
          "compareAtPricelist": null,
          "existingSalePolicy": "overwrite",
@@ -13034,19 +12725,20 @@
         "lastSyncStatus": "failed",
         "ownerEmail": "alice@example.com",
         "ownerSub": "auth0|alice",
-        "refreshTokenExpiresAt": "<now>",
+        "refreshTokenExpiresAt": null,
         "scopes": [
          "read_products",
          "write_products",
-         "read_publications"
+         "read_publications",
+         "write_publications"
         ],
         "shopCurrency": "EUR",
         "shopDomain": "alice-two.myshopify.com",
-        "shopName": "Fake shop",
+        "shopName": "Shop alice-two.myshopify.com",
         "shopifyLocationId": "gid://shopify/Location/1",
         "status": "active",
-        "tokenExpiresAt": "<now>",
-        "updatedAt": "<now>"
+        "tokenExpiresAt": null,
+        "updatedAt": "2025-06-01T00:00:00.000Z"
        },
        {
         "_id": "6a0000000000000000000020",
@@ -13055,7 +12747,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-sk_t4a_live",
           "keyPrefix": "sk_t4a_live",
           "last4": "<random>",
@@ -13067,7 +12758,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-sk_t4a_revoked",
           "keyPrefix": "sk_t4a_revoked",
           "last4": "<random>",
@@ -13228,6 +12918,7 @@
        },
        {
         "_id": "<id>",
+        "appClientId": null,
         "authMethod": "oauth",
         "config": {
          "compareAtPricelist": null,
@@ -13257,6 +12948,7 @@
          "titlePrefix": ""
         },
         "connected": true,
+        "createdAt": "<now>",
         "installedAt": "<now>",
         "lastSyncAt": null,
         "lastSyncStatus": null,
@@ -13278,6 +12970,8 @@
        },
        {
         "_id": "<id>",
+        "appClientId": null,
+        "authMethod": "oauth",
         "config": {
          "compareAtPricelist": null,
          "existingSalePolicy": "overwrite",
@@ -13343,30 +13037,6 @@
    {
     "clientId": "shared-client-id",
     "grant": "code",
-    "shop": "alice-one.myshopify.com",
-    "to": "shopify-oauth"
-   },
-   {
-    "clientId": "shared-client-id",
-    "grant": "code",
-    "shop": "alice-two.myshopify.com",
-    "to": "shopify-oauth"
-   },
-   {
-    "clientId": "shared-client-id",
-    "grant": "code",
-    "shop": "alice-two.myshopify.com",
-    "to": "shopify-oauth"
-   },
-   {
-    "clientId": "shared-client-id",
-    "grant": "code",
-    "shop": "alice-two.myshopify.com",
-    "to": "shopify-oauth"
-   },
-   {
-    "clientId": "shared-client-id",
-    "grant": "code",
     "shop": "brand-new.myshopify.com",
     "to": "shopify-oauth"
    },
@@ -13403,58 +13073,6 @@
    },
    {
     "op": "WebhookCreate",
-    "shop": "alice-one.myshopify.com",
-    "to": "shopify",
-    "token": "shpat_3",
-    "variables": {
-     "sub": {
-      "callbackUrl": "https://api.example.test/shopify/webhooks",
-      "format": "JSON"
-     },
-     "topic": "APP_UNINSTALLED"
-    }
-   },
-   {
-    "op": "WebhookCreate",
-    "shop": "alice-two.myshopify.com",
-    "to": "shopify",
-    "token": "shpat_6",
-    "variables": {
-     "sub": {
-      "callbackUrl": "https://api.example.test/shopify/webhooks",
-      "format": "JSON"
-     },
-     "topic": "APP_UNINSTALLED"
-    }
-   },
-   {
-    "op": "WebhookCreate",
-    "shop": "alice-two.myshopify.com",
-    "to": "shopify",
-    "token": "shpat_7",
-    "variables": {
-     "sub": {
-      "callbackUrl": "https://api.example.test/shopify/webhooks",
-      "format": "JSON"
-     },
-     "topic": "APP_UNINSTALLED"
-    }
-   },
-   {
-    "op": "WebhookCreate",
-    "shop": "alice-two.myshopify.com",
-    "to": "shopify",
-    "token": "shpat_8",
-    "variables": {
-     "sub": {
-      "callbackUrl": "https://api.example.test/shopify/webhooks",
-      "format": "JSON"
-     },
-     "topic": "APP_UNINSTALLED"
-    }
-   },
-   {
-    "op": "WebhookCreate",
     "shop": "brand-new.myshopify.com",
     "to": "shopify",
     "token": "shpat_1",
@@ -13470,7 +13088,7 @@
     "op": "WebhookCreate",
     "shop": "claimed.myshopify.com",
     "to": "shopify",
-    "token": "shpat_5",
+    "token": "shpat_4",
     "variables": {
      "sub": {
       "callbackUrl": "https://api.example.test/shopify/webhooks",
@@ -13483,7 +13101,7 @@
     "op": "WebhookCreate",
     "shop": "declined.myshopify.com",
     "to": "shopify",
-    "token": "shpat_9",
+    "token": "shpat_5",
     "variables": {
      "sub": {
       "callbackUrl": "https://api.example.test/shopify/webhooks",
@@ -13496,7 +13114,7 @@
     "op": "WebhookCreate",
     "shop": "gone.myshopify.com",
     "to": "shopify",
-    "token": "shpat_4",
+    "token": "shpat_3",
     "variables": {
      "sub": {
       "callbackUrl": "https://api.example.test/shopify/webhooks",
@@ -13518,10 +13136,10 @@
       "email": "alice@example.com",
       "eventType": "shopify_connect",
       "metadata": {
-       "shopDomain": "alice-two.myshopify.com"
+       "shopDomain": "brand-new.myshopify.com"
       },
       "ownerSub": "auth0|alice",
-      "resourceId": "6a0000000000000000000021",
+      "resourceId": "<id>",
       "resourceType": "shopify_connection",
       "timestamp": {
        "$date": "<now>"
@@ -13532,10 +13150,10 @@
       "email": "alice@example.com",
       "eventType": "shopify_connect",
       "metadata": {
-       "shopDomain": "alice-two.myshopify.com"
+       "shopDomain": "claimed.myshopify.com"
       },
       "ownerSub": "auth0|alice",
-      "resourceId": "6a0000000000000000000021",
+      "resourceId": "<id>",
       "resourceType": "shopify_connection",
       "timestamp": {
        "$date": "<now>"
@@ -13560,10 +13178,10 @@
       "email": "alice@example.com",
       "eventType": "shopify_connect",
       "metadata": {
-       "shopDomain": "claimed.myshopify.com"
+       "shopDomain": "gone.myshopify.com"
       },
       "ownerSub": "auth0|alice",
-      "resourceId": "<id>",
+      "resourceId": "6a0000000000000000000024",
       "resourceType": "shopify_connection",
       "timestamp": {
        "$date": "<now>"
@@ -13576,124 +13194,9 @@
      {
       "_id": "<id>",
       "accessTokenEnc": "enc(shpat_1)",
+      "appClientId": null,
+      "appClientSecretEnc": null,
       "authMethod": "oauth",
-      "config": {
-       "compareAtPricelist": null,
-       "existingSalePolicy": "overwrite",
-       "exportConfigId": null,
-       "futureDatedGuard": true,
-       "ownership": "stock_only",
-       "priceFactor": 1,
-       "priceFields": "price_and_compare_at",
-       "priceRounding": {
-        "alwaysAdvance": false,
-        "enabled": false,
-        "mode": "up",
-        "offset": 9,
-        "step": 10
-       },
-       "priceVatMode": "inclusive",
-       "pricelistPriority": [],
-       "publicationIds": [],
-       "reviewNewProducts": false,
-       "syncDescriptions": false,
-       "syncImages": false,
-       "syncNewProducts": false,
-       "syncPrices": false,
-       "syncStock": true,
-       "syncTags": true,
-       "titlePrefix": ""
-      },
-      "installedAt": {
-       "$date": "<now>"
-      },
-      "lastSyncAt": null,
-      "lastSyncStatus": null,
-      "ownerEmail": "alice@example.com",
-      "ownerSub": "auth0|alice",
-      "refreshTokenEnc": "enc(shprt_1)",
-      "refreshTokenExpiresAt": {
-       "$date": "<now>"
-      },
-      "scopes": [
-       "read_products",
-       "write_products",
-       "read_publications"
-      ],
-      "shopCurrency": "EUR",
-      "shopDomain": "brand-new.myshopify.com",
-      "shopName": "Fake shop",
-      "shopifyLocationId": null,
-      "status": "active",
-      "tokenExpiresAt": {
-       "$date": "<now>"
-      },
-      "updatedAt": {
-       "$date": "<now>"
-      }
-     },
-     {
-      "_id": "<id>",
-      "accessTokenEnc": "enc(shpat_3)",
-      "authMethod": "oauth",
-      "config": {
-       "compareAtPricelist": null,
-       "existingSalePolicy": "overwrite",
-       "exportConfigId": null,
-       "futureDatedGuard": true,
-       "ownership": "stock_only",
-       "priceFactor": 1,
-       "priceFields": "price_and_compare_at",
-       "priceRounding": {
-        "alwaysAdvance": false,
-        "enabled": false,
-        "mode": "up",
-        "offset": 9,
-        "step": 10
-       },
-       "priceVatMode": "inclusive",
-       "pricelistPriority": [],
-       "publicationIds": [],
-       "reviewNewProducts": false,
-       "syncDescriptions": false,
-       "syncImages": false,
-       "syncNewProducts": false,
-       "syncPrices": false,
-       "syncStock": true,
-       "syncTags": true,
-       "titlePrefix": ""
-      },
-      "installedAt": {
-       "$date": "<now>"
-      },
-      "lastSyncAt": null,
-      "lastSyncStatus": null,
-      "ownerEmail": "bob@example.com",
-      "ownerSub": "auth0|bob",
-      "refreshTokenEnc": "enc(shprt_3)",
-      "refreshTokenExpiresAt": {
-       "$date": "<now>"
-      },
-      "scopes": [
-       "read_products",
-       "write_products",
-       "read_publications"
-      ],
-      "shopCurrency": "EUR",
-      "shopDomain": "alice-one.myshopify.com",
-      "shopName": "Fake shop",
-      "shopifyLocationId": null,
-      "status": "active",
-      "tokenExpiresAt": {
-       "$date": "<now>"
-      },
-      "updatedAt": {
-       "$date": "<now>"
-      }
-     },
-     {
-      "_id": "<id>",
-      "accessTokenEnc": "enc(shpat_5)",
       "config": {
        "compareAtPricelist": null,
        "existingSalePolicy": "overwrite",
@@ -13731,7 +13234,71 @@
       "lastSyncStatus": null,
       "ownerEmail": "alice@example.com",
       "ownerSub": "auth0|alice",
-      "refreshTokenEnc": "enc(shprt_5)",
+      "refreshTokenEnc": "enc(shprt_1)",
+      "refreshTokenExpiresAt": {
+       "$date": "<now>"
+      },
+      "scopes": [
+       "read_products",
+       "write_products",
+       "read_publications"
+      ],
+      "shopCurrency": "EUR",
+      "shopDomain": "brand-new.myshopify.com",
+      "shopName": "Fake shop",
+      "shopifyLocationId": null,
+      "status": "active",
+      "tokenExpiresAt": {
+       "$date": "<now>"
+      },
+      "updatedAt": {
+       "$date": "<now>"
+      }
+     },
+     {
+      "_id": "<id>",
+      "accessTokenEnc": "enc(shpat_4)",
+      "appClientId": null,
+      "appClientSecretEnc": null,
+      "authMethod": "oauth",
+      "config": {
+       "compareAtPricelist": null,
+       "existingSalePolicy": "overwrite",
+       "exportConfigId": null,
+       "futureDatedGuard": true,
+       "ownership": "stock_only",
+       "priceFactor": 1,
+       "priceFields": "price_and_compare_at",
+       "priceRounding": {
+        "alwaysAdvance": false,
+        "enabled": false,
+        "mode": "up",
+        "offset": 9,
+        "step": 10
+       },
+       "priceVatMode": "inclusive",
+       "pricelistPriority": [],
+       "publicationIds": [],
+       "reviewNewProducts": false,
+       "syncDescriptions": false,
+       "syncImages": false,
+       "syncNewProducts": false,
+       "syncPrices": false,
+       "syncStock": true,
+       "syncTags": true,
+       "titlePrefix": ""
+      },
+      "createdAt": {
+       "$date": "<now>"
+      },
+      "installedAt": {
+       "$date": "<now>"
+      },
+      "lastSyncAt": null,
+      "lastSyncStatus": null,
+      "ownerEmail": "alice@example.com",
+      "ownerSub": "auth0|alice",
+      "refreshTokenEnc": "enc(shprt_4)",
       "refreshTokenExpiresAt": {
        "$date": "<now>"
       },
@@ -13900,70 +13467,8 @@
       }
      },
      {
-      "_id": "6a0000000000000000000021",
-      "accessTokenEnc": "enc(shpat_8)",
-      "authMethod": "oauth",
-      "config": {
-       "compareAtPricelist": null,
-       "existingSalePolicy": "overwrite",
-       "exportConfigId": "6a0000000000000000000011",
-       "futureDatedGuard": true,
-       "ownership": "stock_only",
-       "priceFactor": 1,
-       "priceFields": "price_and_compare_at",
-       "priceRounding": {
-        "alwaysAdvance": false,
-        "enabled": false,
-        "mode": "up",
-        "offset": 0,
-        "step": 1
-       },
-       "priceVatMode": "inclusive",
-       "pricelistPriority": [],
-       "publicationIds": [],
-       "reviewNewProducts": false,
-       "syncDescriptions": false,
-       "syncImages": false,
-       "syncNewProducts": false,
-       "syncPrices": false,
-       "syncStock": true,
-       "syncTags": true,
-       "titlePrefix": ""
-      },
-      "displayName": "Second",
-      "installedAt": {
-       "$date": "2024-12-01T00:00:00.000Z"
-      },
-      "lastSyncAt": {
-       "$date": "2025-06-30T00:00:00.000Z"
-      },
-      "lastSyncStatus": "failed",
-      "ownerEmail": "alice@example.com",
-      "ownerSub": "auth0|alice",
-      "refreshTokenEnc": "enc(shprt_8)",
-      "refreshTokenExpiresAt": {
-       "$date": "<now>"
-      },
-      "scopes": [
-       "read_products",
-       "write_products",
-       "read_publications"
-      ],
-      "shopCurrency": "EUR",
-      "shopDomain": "alice-two.myshopify.com",
-      "shopName": "Fake shop",
-      "shopifyLocationId": "gid://shopify/Location/1",
-      "status": "active",
-      "tokenExpiresAt": {
-       "$date": "<now>"
-      },
-      "updatedAt": {
-       "$date": "<now>"
-      }
-     },
-     {
       "_id": "6a0000000000000000000024",
-      "accessTokenEnc": "enc(shpat_4)",
+      "accessTokenEnc": "enc(shpat_3)",
       "authMethod": "oauth",
       "config": {
        "compareAtPricelist": null,
@@ -13999,7 +13504,7 @@
       "lastSyncStatus": null,
       "ownerEmail": "alice@example.com",
       "ownerSub": "auth0|alice",
-      "refreshTokenEnc": "enc(shprt_4)",
+      "refreshTokenEnc": "enc(shprt_3)",
       "refreshTokenExpiresAt": {
        "$date": "<now>"
       },
@@ -14118,10 +13623,80 @@
    },
    {
     "installed": {
-     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify-prerelease?shopify=connected&shop=own-app.myshopify.com",
-     "location": "https://portal.example.test/integrations/shopify-prerelease?shopify=connected&shop=own-app.myshopify.com",
+     "body": "Found. Redirecting to https://portal.example.test/integrations/shopify-prerelease?shop=own-app.myshopify.com&claim=<hash64>",
+     "location": "https://portal.example.test/integrations/shopify-prerelease?shop=own-app.myshopify.com&claim=<hash64>",
      "status": 302,
      "type": "text/plain; charset=utf-8"
+    }
+   },
+   {
+    "claim": {
+     "body": {
+      "code": "FORBIDDEN",
+      "error": "This connection was started from another portal account. Connect the store from your own account.",
+      "success": false
+     },
+     "status": 403
+    }
+   },
+   {
+    "claim": {
+     "body": {
+      "connection": {
+       "_id": "<id>",
+       "appClientId": "cid",
+       "authMethod": "custom_oauth",
+       "config": {
+        "compareAtPricelist": null,
+        "existingSalePolicy": "overwrite",
+        "exportConfigId": null,
+        "futureDatedGuard": true,
+        "ownership": "stock_only",
+        "priceFactor": 1,
+        "priceFields": "price_and_compare_at",
+        "priceRounding": {
+         "alwaysAdvance": false,
+         "enabled": false,
+         "mode": "up",
+         "offset": 9,
+         "step": 10
+        },
+        "priceVatMode": "inclusive",
+        "pricelistPriority": [],
+        "publicationIds": [],
+        "reviewNewProducts": false,
+        "syncDescriptions": false,
+        "syncImages": false,
+        "syncNewProducts": false,
+        "syncPrices": false,
+        "syncStock": true,
+        "syncTags": true,
+        "titlePrefix": ""
+       },
+       "connected": true,
+       "createdAt": "<now>",
+       "installedAt": "<now>",
+       "lastSyncAt": null,
+       "lastSyncStatus": null,
+       "ownerEmail": "alice@example.com",
+       "ownerSub": "auth0|alice",
+       "refreshTokenExpiresAt": "<now>",
+       "scopes": [
+        "read_products",
+        "write_products",
+        "read_publications"
+       ],
+       "shopCurrency": "EUR",
+       "shopDomain": "own-app.myshopify.com",
+       "shopName": "Fake shop",
+       "shopifyLocationId": null,
+       "status": "active",
+       "tokenExpiresAt": "<now>",
+       "updatedAt": "<now>"
+      },
+      "success": true
+     },
+     "status": 200
     }
    },
    {
@@ -14194,6 +13769,20 @@
       "timestamp": {
        "$date": "<now>"
       }
+     },
+     {
+      "_id": "<id>",
+      "email": "alice@example.com",
+      "eventType": "shopify_connect",
+      "metadata": {
+       "shopDomain": "own-app.myshopify.com"
+      },
+      "ownerSub": "auth0|alice",
+      "resourceId": "<id>",
+      "resourceType": "shopify_connection",
+      "timestamp": {
+       "$date": "<now>"
+      }
      }
     ]
    },
@@ -14246,6 +13835,9 @@
        "syncStock": true,
        "syncTags": true,
        "titlePrefix": ""
+      },
+      "createdAt": {
+       "$date": "<now>"
       },
       "installedAt": {
        "$date": "<now>"
@@ -14350,7 +13942,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_live",
          "keyPrefix": "sk_t4a_live",
          "last4": "<random>",
@@ -14362,7 +13953,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_revoked",
          "keyPrefix": "sk_t4a_revoked",
          "last4": "<random>",
@@ -14489,7 +14079,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_live",
          "keyPrefix": "sk_t4a_live",
          "last4": "<random>",
@@ -14501,7 +14090,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_revoked",
          "keyPrefix": "sk_t4a_revoked",
          "last4": "<random>",
@@ -14598,7 +14186,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_live",
          "keyPrefix": "sk_t4a_live",
          "last4": "<random>",
@@ -14610,7 +14197,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_revoked",
          "keyPrefix": "sk_t4a_revoked",
          "last4": "<random>",
@@ -14690,7 +14276,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_live",
          "keyPrefix": "sk_t4a_live",
          "last4": "<random>",
@@ -14702,7 +14287,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_revoked",
          "keyPrefix": "sk_t4a_revoked",
          "last4": "<random>",

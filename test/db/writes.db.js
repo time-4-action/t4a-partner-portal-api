@@ -297,7 +297,10 @@ suite('writes', {
         await http('GET', `${root}/connect?shop=not%20valid`, { as: alice });
         for (const [shop, as] of [['brand-new', alice], ['alice-one', alice], ['alice-one', bob], ['gone', alice]]) {
             const query = { shop: `${shop}.myshopify.com`, code: 'c', state: await start(shop, as), timestamp: '1' };
-            record(`installed ${shop}`, await call('GET', `${root}/callback?${signed(query)}`));
+            const installed = record(`installed ${shop}`, await call('GET', `${root}/callback?${signed(query)}`));
+            // A store that is new to the account waits until that account claims it.
+            const claimToken = new URL(installed.location).searchParams.get('claim');
+            if (claimToken) for (const who of [bob, alice]) record(`claim ${shop}`, await call('POST', `${root}/connection/claim`, { as: who, body: { shop: query.shop, claimToken } }));
         }
         await http('GET', `${root}/callback?shop=x.myshopify.com&code=c&state=x&hmac=bad`);
         await http('GET', `${root}/entry?${signed({ shop: SHOP_A })}`);
@@ -337,7 +340,9 @@ suite('writes', {
         const begun = await call('POST', `${root}/connect-custom-oauth`, { as: alice, body: { shop, clientId: 'cid', clientSecret: 'csecret' } });
         const state = new URL(begun.body.url).searchParams.get('state');
         record('bad signature', await call('GET', `${root}/callback-custom?${signed({ shop, code: 'c', state }, 'wrong')}`));
-        record('installed', await call('GET', `${root}/callback-custom?${signed({ shop, code: 'c', state }, 'csecret')}`));
+        const installed = record('installed', await call('GET', `${root}/callback-custom?${signed({ shop, code: 'c', state }, 'csecret')}`));
+        const claimToken = new URL(installed.location).searchParams.get('claim');
+        for (const who of [bob, alice]) record('claim', await call('POST', `${root}/connection/claim`, { as: who, body: { shop, claimToken } }));
         record('state used twice', await call('GET', `${root}/callback-custom?${signed({ shop, code: 'c', state }, 'csecret')}`));
         await http('GET', `${root}/callback-custom?shop=${shop}&code=c`);
         const id = (await call('GET', `${root}/connections`, { as: alice })).body.connections.find((c) => c.shopDomain === shop)._id;

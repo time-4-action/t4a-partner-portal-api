@@ -64,32 +64,43 @@ redirects the browser to `url`.
 
 ### `GET /callback`
 Public-app OAuth redirect target (`code`, `shop`, `hmac`, `state`, `timestamp`).
-Verifies HMAC + signed `state`, persists the connection, then **302**:
-- Pending Shopify-initiated install → welcome page `…?shop=<shop>&claim=<claimToken>`
-- Normal install → `<returnUrl>?shopify=connected&shop=<shop>` (`&webhooks=partial`
-  if some webhook registrations failed)
+Verifies HMAC + signed `state`, then **302**:
+- Started in the portal → `<returnUrl>?shop=<shop>&claim=<claimToken>`. The connection
+  is pending until the account that started it claims it there, signed in
+- Started by Shopify (App URL, App Store) → welcome page `…?shop=<shop>&claim=<claimToken>`
+- Store already active under the account that started → tokens refreshed,
+  `<returnUrl>?shopify=connected&shop=<shop>` (`&webhooks=partial` if some webhook
+  registrations failed)
+- Started by Shopify, store already connected → `<returnUrl>?shop=<shop>`
 
-On failure → `302 <returnUrl>?shopify=error&reason=<code>`.
+On failure → `302 <returnUrl>?shopify=error&reason=<code>`. `STORE_IN_USE` means the
+store is active under another portal account; that connection is left as it is.
 
 ### Legacy "Shopify Deprecated" connect (beta tier)
 - `POST /connect-custom` — body `{ shop, accessToken }` (Admin API token, `shpat_…`).
-  `200 → { success, connection }` (`authMethod: 'custom_app'`).
+  `200 → { success, connection }` (`authMethod: 'custom_app'`). `409 STORE_IN_USE` when
+  the store is active under another portal account.
 - `POST /connect-custom-oauth` — body `{ shop, clientId, clientSecret }`; returns
   `{ success, url, shop }`; the install completes at `/callback-custom`.
 - `GET /callback-custom` — BYO-app redirect target; verifies signed `state` +
-  that app's own HMAC; **302** to the prerelease return URL.
+  that app's own HMAC; **302** to the prerelease return URL, with `shop` + `claim` for
+  a store that is not active yet, as in `/callback`.
 
 ---
 
 ## Claim / decline
 
-Shopify-initiated installs land as **pending** and must be claimed by an approved
-partner.
+A new install lands as **pending** and must be claimed by a signed-in approved partner:
+by the account that started it, or, for a Shopify-initiated install, by anyone holding
+its claim token. A store that was connected before keeps its settings.
 
 - `POST /connection/claim` — body `{ shop, claimToken }`. Binds the pending
   install and activates it (idempotent). `200 → { success, connection }`.
+  `403 FORBIDDEN` when another account started it, `409 STORE_IN_USE` when the store is
+  active under another account.
 - `POST /connection/decline` — body `{ shop, claimToken }`. Self-uninstalls the
-  app from Shopify and deletes the pending row (idempotent).
+  app from Shopify, unless a connected store uses it, and deletes the pending row
+  (idempotent).
   `200 → { success: true }`.
 
 Both take the one-time `claimToken` from the welcome URL; missing fields → `400 BAD_REQUEST`.
@@ -133,6 +144,11 @@ or credentials are missing.
 Updates sync config / location. Body is an arbitrary config object (e.g. source
 selection, `shopifyLocationId`, ownership/pricing settings); empty `{}` allowed.
 Never triggers a sync. `200 → { success, data: <updatedConnection> }`.
+
+A source added to the store must be one its owner may use: their own feed, or an export
+that is theirs, shared with them or without an owner. Otherwise `403 FORBIDDEN` and
+nothing is saved. Every run checks this again for all its sources before it sends
+anything; a run with a source that is not allowed ends as `failed` and names it.
 
 ### `POST /connection/:id/sync`
 Manual stock-only "Sync now"; starts a background run under the per-shop queue

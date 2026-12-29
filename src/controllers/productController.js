@@ -1,7 +1,11 @@
 const productService = require('../services/product.service');
 const { share } = require('../utils/share');
+const { isStaff } = require('../utils/staff');
 
 const { SEARCH_MAX_LENGTH, SEARCH_MAX_WORDS } = productService;
+
+/** Who is asking: decides which feed products they see on the Categories page. */
+const viewerOf = (req) => ({ sub: req.auth?.payload?.sub, staff: isStaff(req) });
 
 exports.getProductsWithAiCategories = async (req, res) => {
     try {
@@ -9,7 +13,7 @@ exports.getProductsWithAiCategories = async (req, res) => {
         if (!exportId) {
             return res.status(400).json({ success: false, message: 'exportId query param is required.' });
         }
-        const data = await productService.getProductsWithAiCategoriesForExport(exportId);
+        const data = await productService.getProductsWithAiCategoriesForExport(exportId, viewerOf(req));
         res.json({ success: true, data });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
@@ -23,7 +27,7 @@ exports.setProductAiCategory = async (req, res) => {
         if (!exportId || !categoryId || !categoryName) {
             return res.status(400).json({ success: false, message: 'exportId, categoryId and categoryName are required.' });
         }
-        const data = await productService.setProductAiCategory(id, exportId, categoryId, categoryName);
+        const data = await productService.setProductAiCategory(id, exportId, categoryId, categoryName, viewerOf(req));
         if (!data) return res.status(404).json({ success: false, message: 'Product not found.' });
         res.json({ success: true, data });
     } catch (error) {
@@ -34,7 +38,7 @@ exports.setProductAiCategory = async (req, res) => {
 exports.removeProductAiCategory = async (req, res) => {
     try {
         const { id, exportId } = req.params;
-        const data = await productService.removeProductAiCategory(id, exportId);
+        const data = await productService.removeProductAiCategory(id, exportId, viewerOf(req));
         if (!data) return res.status(404).json({ success: false, message: 'Product not found.' });
         res.json({ success: true, data });
     } catch (error) {
@@ -45,7 +49,7 @@ exports.removeProductAiCategory = async (req, res) => {
 exports.clearAiCategoriesForExport = async (req, res) => {
     try {
         const { exportId } = req.params;
-        const modified = await productService.clearAllAiCategoriesForExport(exportId);
+        const modified = await productService.clearAllAiCategoriesForExport(exportId, viewerOf(req));
         res.json({ success: true, modified });
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });

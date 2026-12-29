@@ -9,7 +9,6 @@ const matched = (res) => res.matchedCount > 0;
 const ids = (docs) => docs.map((d) => d._id);
 
 const findById = (id) => col().findOne({ _id: oid(id) });
-const findByOwnerAndShop = (ownerSub, shopDomain) => col().findOne({ ownerSub, shopDomain });
 const findPending = (shopDomain, claimTokenHash) => col().findOne({ shopDomain, status: 'pending', claimTokenHash });
 const listByShop = (shopDomain) => col().find({ shopDomain }).toArray();
 const listPendingBefore = (cutoff) => col().find({ status: 'pending', createdAt: { $lt: cutoff } }).toArray();
@@ -52,7 +51,7 @@ const savePending = (shopDomain, fields, defaults) => col().findOneAndUpdate(
 
 /** Gives an unclaimed row its owner. */
 const claimPending = (id, fields) => col().findOneAndUpdate(
-    { _id: oid(id) }, { $set: fields, $unset: { claimTokenHash: '' } }, { returnDocument: 'after' }
+    { _id: oid(id), status: 'pending' }, { $set: fields, $unset: { claimTokenHash: '', startedBy: '' } }, { returnDocument: 'after' }
 );
 
 /** Moves the unclaimed row's access to a row the owner already has. */
@@ -61,6 +60,9 @@ async function mergePending(pendingId, ownedId, fields) {
     await col().deleteOne({ _id: oid(pendingId) });
     return findById(ownedId);
 }
+
+/** Reads the shop's rows and lets `run` change them. */
+const withShop = async (shopDomain, run) => run(await listByShop(shopDomain), { insert, update, claimPending, mergePending });
 
 /** @returns {Promise<Array>} ids of the shop's rows */
 async function markUninstalled(shopDomain) {
@@ -78,6 +80,11 @@ async function removeByShop(shopDomain) {
 
 async function remove(id) {
     const res = await col().deleteOne({ _id: oid(id) });
+    return res.deletedCount > 0;
+}
+
+async function removePending(id) {
+    const res = await col().deleteOne({ _id: oid(id), status: 'pending' });
     return res.deletedCount > 0;
 }
 
@@ -115,7 +122,7 @@ const summariseByOwner = (subs) => col().aggregate([
 ]).toArray();
 
 module.exports = {
-    findById, findByOwnerAndShop, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop, listByOwner,
-    listSyncable, listSyncableByFeed, insert, update, savePending, claimPending, mergePending, markUninstalled, removeByShop, remove,
+    findById, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop, listByOwner,
+    listSyncable, listSyncableByFeed, insert, update, savePending, withShop, markUninstalled, removeByShop, remove, removePending,
     unlinkFeed, addApiKey, updateApiKey, findByActiveKeyHash, summariseByOwner
 };

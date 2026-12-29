@@ -20,6 +20,7 @@ in the same change. Deployment, env-file loading and the Docker run are in `depl
 | `ANTHROPIC_API_KEY` | Yes, at startup | none | The AI service refuses to load (categorization and the Sources API `/ai/*` routes). |
 | `WEBHOOK_API_KEY` | Yes | none | `/api/export/webhooks/*` cannot be authenticated. |
 | `PARTNER_ADMIN_TOKEN` | Yes for t4a-admin | none | `/api/admin/*` refuses every call. |
+| `OUTBOUND_PRIVATE_HOSTS` | No | none | Feed and callback addresses must be public. This comma-separated list names private hosts that are allowed anyway, for example `localhost` in local development. |
 | `AUTH0_ISSUER_BASE_URL` | Yes for the portal UI | none | JWT login for the portal UI API fails. |
 | `AUTH0_AUDIENCE` | Yes for the portal UI | none | Same. |
 

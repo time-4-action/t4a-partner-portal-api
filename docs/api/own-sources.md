@@ -116,7 +116,8 @@ PUT /api/export/external/sources/:feedId
 
 Whitelisted partial patch: `brand`, `status` (`active`\|`paused`), `feed`
 (`feed.url`, `feed.authHeaderName`, `feed.authToken` — send `""` to clear the
-stored token), `options`, `schedule` (changing it recomputes `nextRunAt`).
+stored token; the address must be public, see `OUTBOUND_PRIVATE_HOSTS` in
+`docs/env.md`), `options`, `schedule` (changing it recomputes `nextRunAt`).
 `200 → { "success": true, "source": <publicFeed> }`.
 
 ### Remove a feed

@@ -122,7 +122,7 @@ async function supplierFacts(connection, shopifyProductIds) {
         .filter((s) => s && s.type === 'own_source' && s.feedId)
         .map((s) => s.feedId);
     const [feedRows, catalogueRows] = await Promise.all([
-        feedIds.length ? externalProducts.listByCodes(feedIds, codes) : [],
+        feedIds.length ? externalProducts.listByCodes(connection.ownerSub, feedIds, codes) : [],
         products.listByCodes(codes)
     ]);
     const byCode = new Map();

@@ -1,4 +1,3 @@
-const axios = require('axios');
 const crypto = require('crypto');
 const ownSource = require('./ownSource.service');
 const externalProducts = require('./externalProducts.service');
@@ -6,6 +5,7 @@ const { validateFeed } = require('./feedValidator.service');
 const { expandCategoryToTags } = require('../customExport.service');
 const { decryptToken } = require('../shopify/crypto.service');
 const queue = require('../shopify/shopifyQueue.service');
+const { publicRequest } = require('../../utils/publicHttp');
 
 /**
  * The importer (design §6): fetch → validate → map canonical JSON 1:1 onto the internal product
@@ -102,7 +102,7 @@ function mapProduct(feedProduct, { brand, generatedAt, feedId, defaultStatus }) 
 /**
  * Fetches the feed body as text, attaching the optional auth header. Caps size + time.
  * Accepts the stored shape (`authTokenEnc`, encrypted) or a transient plaintext `authToken`
- * (used by the pre-save "Test feed" path before any secret is persisted).
+ * (used by the pre-save "Test feed" path before any secret is persisted). Public addresses only.
  */
 async function fetchFeed(feed) {
     const headers = {};
@@ -110,8 +110,9 @@ async function fetchFeed(feed) {
         const token = feed.authToken != null ? feed.authToken : (feed.authTokenEnc ? decryptToken(feed.authTokenEnc) : null);
         if (token) headers[feed.authHeaderName] = token;
     }
-    const res = await axios.get(feed.url, {
-        headers,
+    const res = await publicRequest({
+        url: feed.url,
+        privateHeaders: headers,
         timeout: FETCH_TIMEOUT_MS,
         maxContentLength: MAX_FEED_BYTES,
         maxBodyLength: MAX_FEED_BYTES,

@@ -3963,15 +3963,6 @@
         "token": "p7-m"
        },
        {
-        "_id": "6a0000000000000000000207",
-        "aiCategory": null,
-        "code": "P7-Z",
-        "product_name": "Ext P7-Z",
-        "sourceName": "feed_other",
-        "sourceType": "own_source",
-        "token": "p7-z"
-       },
-       {
         "_id": "6a0000000000000000000204",
         "aiCategory": {
          "categoryId": "6a0000000000000000000031",
@@ -4182,19 +4173,6 @@
         "sourceName": "Patrik",
         "sourceType": "patrik",
         "token": "coln"
-       },
-       {
-        "_id": "6a0000000000000000000207",
-        "aiCategory": {
-         "categoryId": "6a0000000000000000000035",
-         "categoryName": "Set B",
-         "exportId": "6a0000000000000000000002"
-        },
-        "code": "P7-Z",
-        "product_name": "Ext P7-Z",
-        "sourceName": "feed_other",
-        "sourceType": "own_source",
-        "token": "p7-z"
        }
       ],
       "success": true
@@ -7567,7 +7545,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -7577,7 +7554,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -7774,12 +7750,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -7909,7 +7883,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-pk_live_key",
          "keyPrefix": "pk_live_key",
          "lastUsedAt": null,
@@ -7919,7 +7892,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-pk_revoked",
          "keyPrefix": "pk_revoked",
          "lastUsedAt": null,
@@ -8090,12 +8062,10 @@
      "body": {
       "data": {
        "_id": "6a0000000000000000000016",
-       "accessList": [],
        "aiLeafMode": {
         "ai_category_names": false,
         "ai_tags": false
        },
-       "apiKeys": [],
        "createdAt": null,
        "createdBy": null,
        "description": null,
@@ -8219,46 +8189,10 @@
       "data": [
        {
         "_id": "6a0000000000000000000010",
-        "accessList": [
-         {
-          "email": "bob@example.com",
-          "grantedAt": "2025-04-01T00:00:00.000Z",
-          "grantedBy": "auth0|alice",
-          "sub": null
-         },
-         {
-          "email": "carol@example.com",
-          "grantedAt": "2025-04-02T00:00:00.000Z",
-          "grantedBy": "auth0|alice",
-          "sub": "auth0|carol"
-         }
-        ],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [
-         {
-          "createdAt": "2025-02-02T00:00:00.000Z",
-          "createdBy": "auth0|alice",
-          "isActive": true,
-          "keyHash": "<hash64>",
-          "keyId": "key-pk_live_key",
-          "keyPrefix": "pk_live_key",
-          "lastUsedAt": null,
-          "name": "pk_live_key"
-         },
-         {
-          "createdAt": "2025-02-02T00:00:00.000Z",
-          "createdBy": "auth0|alice",
-          "isActive": false,
-          "keyHash": "<hash64>",
-          "keyId": "key-pk_revoked",
-          "keyPrefix": "pk_revoked",
-          "lastUsedAt": null,
-          "name": "pk_revoked"
-         }
-        ],
         "createdAt": "2025-03-05T00:00:00.000Z",
         "createdBy": null,
         "description": null,
@@ -8399,12 +8333,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -8511,46 +8443,10 @@
      "body": {
       "data": {
        "_id": "6a0000000000000000000010",
-       "accessList": [
-        {
-         "email": "bob@example.com",
-         "grantedAt": "2025-04-01T00:00:00.000Z",
-         "grantedBy": "auth0|alice",
-         "sub": "auth0|bob"
-        },
-        {
-         "email": "carol@example.com",
-         "grantedAt": "2025-04-02T00:00:00.000Z",
-         "grantedBy": "auth0|alice",
-         "sub": "auth0|carol"
-        }
-       ],
        "aiLeafMode": {
         "ai_category_names": false,
         "ai_tags": false
        },
-       "apiKeys": [
-        {
-         "createdAt": "2025-02-02T00:00:00.000Z",
-         "createdBy": "auth0|alice",
-         "isActive": true,
-         "keyHash": "<hash64>",
-         "keyId": "key-pk_live_key",
-         "keyPrefix": "pk_live_key",
-         "lastUsedAt": null,
-         "name": "pk_live_key"
-        },
-        {
-         "createdAt": "2025-02-02T00:00:00.000Z",
-         "createdBy": "auth0|alice",
-         "isActive": false,
-         "keyHash": "<hash64>",
-         "keyId": "key-pk_revoked",
-         "keyPrefix": "pk_revoked",
-         "lastUsedAt": null,
-         "name": "pk_revoked"
-        }
-       ],
        "createdAt": "2025-03-05T00:00:00.000Z",
        "createdBy": null,
        "description": null,
@@ -8658,12 +8554,10 @@
      "body": {
       "data": {
        "_id": "6a0000000000000000000016",
-       "accessList": [],
        "aiLeafMode": {
         "ai_category_names": false,
         "ai_tags": false
        },
-       "apiKeys": [],
        "createdAt": null,
        "createdBy": null,
        "description": null,
@@ -8844,46 +8738,10 @@
       "data": [
        {
         "_id": "6a0000000000000000000010",
-        "accessList": [
-         {
-          "email": "bob@example.com",
-          "grantedAt": "2025-04-01T00:00:00.000Z",
-          "grantedBy": "auth0|alice",
-          "sub": "auth0|bob"
-         },
-         {
-          "email": "carol@example.com",
-          "grantedAt": "2025-04-02T00:00:00.000Z",
-          "grantedBy": "auth0|alice",
-          "sub": "auth0|carol"
-         }
-        ],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [
-         {
-          "createdAt": "2025-02-02T00:00:00.000Z",
-          "createdBy": "auth0|alice",
-          "isActive": true,
-          "keyHash": "<hash64>",
-          "keyId": "key-pk_live_key",
-          "keyPrefix": "pk_live_key",
-          "lastUsedAt": null,
-          "name": "pk_live_key"
-         },
-         {
-          "createdAt": "2025-02-02T00:00:00.000Z",
-          "createdBy": "auth0|alice",
-          "isActive": false,
-          "keyHash": "<hash64>",
-          "keyId": "key-pk_revoked",
-          "keyPrefix": "pk_revoked",
-          "lastUsedAt": null,
-          "name": "pk_revoked"
-         }
-        ],
         "createdAt": "2025-03-05T00:00:00.000Z",
         "createdBy": null,
         "description": null,
@@ -8967,12 +8825,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -9079,46 +8935,10 @@
      "body": {
       "data": {
        "_id": "6a0000000000000000000010",
-       "accessList": [
-        {
-         "email": "bob@example.com",
-         "grantedAt": "2025-04-01T00:00:00.000Z",
-         "grantedBy": "auth0|alice",
-         "sub": "auth0|bob"
-        },
-        {
-         "email": "carol@example.com",
-         "grantedAt": "2025-04-02T00:00:00.000Z",
-         "grantedBy": "auth0|alice",
-         "sub": "auth0|carol"
-        }
-       ],
        "aiLeafMode": {
         "ai_category_names": false,
         "ai_tags": false
        },
-       "apiKeys": [
-        {
-         "createdAt": "2025-02-02T00:00:00.000Z",
-         "createdBy": "auth0|alice",
-         "isActive": true,
-         "keyHash": "<hash64>",
-         "keyId": "key-pk_live_key",
-         "keyPrefix": "pk_live_key",
-         "lastUsedAt": null,
-         "name": "pk_live_key"
-        },
-        {
-         "createdAt": "2025-02-02T00:00:00.000Z",
-         "createdBy": "auth0|alice",
-         "isActive": false,
-         "keyHash": "<hash64>",
-         "keyId": "key-pk_revoked",
-         "keyPrefix": "pk_revoked",
-         "lastUsedAt": null,
-         "name": "pk_revoked"
-        }
-       ],
        "createdAt": "2025-03-05T00:00:00.000Z",
        "createdBy": null,
        "description": null,
@@ -9226,12 +9046,10 @@
      "body": {
       "data": {
        "_id": "6a0000000000000000000016",
-       "accessList": [],
        "aiLeafMode": {
         "ai_category_names": false,
         "ai_tags": false
        },
-       "apiKeys": [],
        "createdAt": null,
        "createdBy": null,
        "description": null,
@@ -9379,12 +9197,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -9539,12 +9355,10 @@
      "body": {
       "data": {
        "_id": "6a0000000000000000000016",
-       "accessList": [],
        "aiLeafMode": {
         "ai_category_names": false,
         "ai_tags": false
        },
-       "apiKeys": [],
        "createdAt": null,
        "createdBy": null,
        "description": null,
@@ -9759,7 +9573,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -9769,7 +9582,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -9932,7 +9744,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -9942,7 +9753,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -10095,7 +9905,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -10105,7 +9914,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -10302,12 +10110,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -10492,7 +10298,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -10502,7 +10307,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -10655,7 +10459,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -10665,7 +10468,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -10862,12 +10664,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -10999,7 +10799,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -11009,7 +10808,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -11125,12 +10923,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -11507,12 +11303,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -11683,7 +11477,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -11693,7 +11486,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -11794,12 +11586,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -12027,7 +11817,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -12037,7 +11826,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -12243,7 +12031,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -12253,7 +12040,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -12450,12 +12236,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -12587,7 +12371,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -12597,7 +12380,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -12794,12 +12576,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -12984,7 +12764,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -12994,7 +12773,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -13244,12 +13022,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -13489,12 +13265,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -13668,7 +13442,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -13678,7 +13451,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -13808,12 +13580,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -14065,7 +13835,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -14075,7 +13844,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -14175,7 +13943,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -14185,7 +13952,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -14382,12 +14148,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -14572,7 +14336,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -14582,7 +14345,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -14779,12 +14541,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -14969,7 +14729,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -14979,7 +14738,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -15176,12 +14934,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -15366,7 +15122,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_live_key",
           "keyPrefix": "pk_live_key",
           "lastUsedAt": null,
@@ -15376,7 +15131,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-pk_revoked",
           "keyPrefix": "pk_revoked",
           "lastUsedAt": null,
@@ -15573,12 +15327,10 @@
        },
        {
         "_id": "6a0000000000000000000016",
-        "accessList": [],
         "aiLeafMode": {
          "ai_category_names": false,
          "ai_tags": false
         },
-        "apiKeys": [],
         "createdAt": null,
         "createdBy": null,
         "description": null,
@@ -15777,7 +15529,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-pk_live_key",
          "keyPrefix": "pk_live_key",
          "lastUsedAt": null,
@@ -15787,7 +15538,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-pk_revoked",
          "keyPrefix": "pk_revoked",
          "lastUsedAt": null,
@@ -15933,19 +15683,17 @@
    {
     "GET /api/export/custom-export/6a0000000000000000000013/keys": {
      "body": {
-      "data": [],
-      "success": true
+      "message": "This export is shared by all partners. Only Time 4 Action can change it."
      },
-     "status": 200
+     "status": 403
     }
    },
    {
     "GET /api/export/custom-export/6a0000000000000000000013/access": {
      "body": {
-      "data": [],
-      "success": true
+      "message": "This export is shared by all partners. Only Time 4 Action can change it."
      },
-     "status": 200
+     "status": 403
     }
    }
   ],
@@ -16601,18 +16349,7 @@
    {
     "GET /api/export/exports/6a0000000000000000000001/ai-status": {
      "body": {
-      "feeds": [
-       {
-        "feedId": "feed_other",
-        "run": {
-         "exportId": "6a0000000000000000000001:feed_other",
-         "feedId": "feed_other",
-         "setId": "6a0000000000000000000001",
-         "status": "running",
-         "updatedAt": "2025-07-01T00:00:01.000Z"
-        }
-       }
-      ],
+      "feeds": [],
       "run": {
        "batch": 1,
        "categorized": 3,
@@ -17556,7 +17293,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": true,
-          "keyHash": "<hash64>",
           "keyId": "key-sk_t4a_live",
           "keyPrefix": "sk_t4a_live",
           "last4": "<random>",
@@ -17568,7 +17304,6 @@
           "createdAt": "2025-02-02T00:00:00.000Z",
           "createdBy": "auth0|alice",
           "isActive": false,
-          "keyHash": "<hash64>",
           "keyId": "key-sk_t4a_revoked",
           "keyPrefix": "sk_t4a_revoked",
           "last4": "<random>",
@@ -18064,7 +17799,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": true,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_live",
          "keyPrefix": "sk_t4a_live",
          "last4": "<random>",
@@ -18076,7 +17810,6 @@
          "createdAt": "2025-02-02T00:00:00.000Z",
          "createdBy": "auth0|alice",
          "isActive": false,
-         "keyHash": "<hash64>",
          "keyId": "key-sk_t4a_revoked",
          "keyPrefix": "sk_t4a_revoked",
          "last4": "<random>",
@@ -19239,7 +18972,6 @@
            "createdAt": "2025-02-02T00:00:00.000Z",
            "createdBy": "auth0|alice",
            "isActive": true,
-           "keyHash": "<hash64>",
            "keyId": "key-sk_t4a_live",
            "keyPrefix": "sk_t4a_live",
            "last4": "<random>",
@@ -19251,7 +18983,6 @@
            "createdAt": "2025-02-02T00:00:00.000Z",
            "createdBy": "auth0|alice",
            "isActive": false,
-           "keyHash": "<hash64>",
            "keyId": "key-sk_t4a_revoked",
            "keyPrefix": "sk_t4a_revoked",
            "last4": "<random>",
@@ -19944,7 +19675,6 @@
         {
          "_id": "6a0000000000000000000022",
          "appClientId": "bob-app",
-         "appClientSecretEnc": "enc(bob-secret)",
          "authMethod": "custom_oauth",
          "config": {
           "compareAtPricelist": null,
@@ -22918,7 +22648,6 @@
        },
        "createdBy": "auth0|alice",
        "isActive": true,
-       "keyHash": "<hash64>",
        "keyId": "key-sk_t4a_live",
        "keyPrefix": "sk_t4a_live",
        "last4": "<random>",
@@ -22932,7 +22661,6 @@
        },
        "createdBy": "auth0|alice",
        "isActive": false,
-       "keyHash": "<hash64>",
        "keyId": "key-sk_t4a_revoked",
        "keyPrefix": "sk_t4a_revoked",
        "last4": "<random>",

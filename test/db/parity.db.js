@@ -116,13 +116,14 @@ function calls(g) {
     const sort = { field: pick(['createdAt', 'name', 'description', 'isActive', 'owner.email', 'filters.minPrice', '_id', 'nope']), descending: pick([true, false]) };
     const key = () => ({ keyId: 'new', keyHash: 'hash9', isActive: true, createdAt: day(1), lastUsedAt: null });
     const keyIdOf = (collection) => pick(data[collection].flatMap((d) => d.apiKeys ?? []).map((k) => k.keyId).concat('none'));
+    const visible = () => pick([null, [], ['f1'], ['f1', 'f2']]);
     const reads = [
         ['products', 'listAll'], ['products', 'listPublished'], ['products', 'listActive'], ['products', 'listNotSwitchedOff'],
         ['products', 'search', value(), words, scope], ['products', 'search', words.join(' '), words, scope],
         ['products', 'listForOverview', { by: 'product_name' }], ['products', 'listByCodes', some([...TEXT, 12])], ['products', 'listWithoutAiCategory', pick(sets)],
         ['products', 'listPricelists', { by: 'valid_from' }],
         ['externalProducts', 'listPublished', pick(['f1', 'f2'])], ['externalProducts', 'listByFeed', 'f1', 100, { by: 'product_name' }], ['externalProducts', 'countByFeed', 'f1'],
-        ['externalProducts', 'listForOverview', pick(sets), some(['f1', 'f2']), { by: 'product_name' }], ['externalProducts', 'listByCodes', ['f1', 'f2'], some([...TEXT, 12])],
+        ['externalProducts', 'listForOverview', pick(sets), some(['f1', 'f2']), visible(), { by: 'product_name' }], ['externalProducts', 'listByCodes', owner(), ['f1', 'f2'], some([...TEXT, 12])],
         ['externalProducts', 'listNeedingAiCategory', 'f1', pick(sets)],
         ['ownSources', 'findByFeedId', pick(['f1', 'f9'])], ['ownSources', 'listByOwner', owner(), { by: 'createdAt' }], ['ownSources', 'listAll', { by: 'health.lastImportAt' }],
         ['ownSources', 'listFeedIdsForAiExport', pick(sets)],
@@ -136,7 +137,7 @@ function calls(g) {
         ['activity', 'findPartner', owner()], ['activity', 'listPartners', some(['auth0|a', 'auth0|b'])], ['activity', 'listEvents', owner(), 100, pick([undefined, 'login']), { by: 'timestamp' }],
         ['activity', 'countEventsByPartner', 'login', anyDate(), some(['auth0|a', 'auth0|b'])], ['activity', 'countEventsByPartnerAndType', some(['auth0|a', 'auth0|b']), { by: 'count' }],
         ['activity', 'topResources', owner(), 'export_download', anyDate(), 5, { by: 'count' }],
-        ['connections', 'findById', idOf('shopify_connections')], ['connections', 'findByOwnerAndShop', pick([null, 'auth0|a']), 'one.example.com'],
+        ['connections', 'findById', idOf('shopify_connections')], ['connections', 'findPending', 'one.example.com', 'h1'],
         ['connections', 'listByShop', 'one.example.com'], ['connections', 'listPendingBefore', anyDate()], ['connections', 'listByOwner', owner(), { by: 'installedAt' }],
         ['connections', 'listSyncable'], ['connections', 'listSyncableByFeed', pick(['f1', 'f2'])],
         ['connections', 'summariseByOwner', some(['auth0|a', 'auth0|b']), { without: ['email', 'lastSyncStatus'] }], ['ownSources', 'summariseByOwner', some(['auth0|a', 'auth0|b']), { without: ['email', 'lastResult'] }],
@@ -152,7 +153,7 @@ function calls(g) {
         ['products', 'replaceAiCategory', idOf('products'), pick(sets), pick([null, category()])], ['products', 'clearAiCategories', pick(sets)],
         ['externalProducts', 'upsertMany', pick(['f1', 'f9']), 'auth0|a', 'run3', distinct(incoming().map((d) => ({ ...d, child_products: [], externalId: d.code })), 'externalId')],
         ['externalProducts', 'zeroStockMissingFromRun', 'f1', 'run1'], ['externalProducts', 'delistMissingFromRun', 'f2', 'run2'],
-        ['externalProducts', 'replaceAiCategories', 'f1', many(4, () => ({ code: value(), category: category() }))], ['externalProducts', 'clearAiCategories', pick(sets)], ['externalProducts', 'deleteByFeed', 'f3'],
+        ['externalProducts', 'replaceAiCategories', 'f1', many(4, () => ({ code: value(), category: category() }))], ['externalProducts', 'clearAiCategories', pick(sets), visible()], ['externalProducts', 'replaceAiCategory', idOf('external_products'), pick(sets), pick([null, category()]), visible()], ['externalProducts', 'deleteByFeed', 'f3'],
         ['ownSources', 'update', pick(['f1', 'f9']), { 'health.lastError': 'e', 'health.lastImportAt': day(9), status: null, nothing: undefined }], ['ownSources', 'remove', 'f2'],
         ['categories', 'updateLabel', idOf('categories'), 'new'], ['categories', 'remove', idOf('categories')], ['categories', 'removeBySet', pick(sets)], ['categories', 'insertMany', [{ exportId: 'set1', label: 'n' }, { exportId: 'set1' }]],
         ['categorySets', 'update', idOf('exports'), { name: 'n' }], ['categorySets', 'insert', { name: 'x', roles: [] }], ['categorySets', 'remove', idOf('exports')],
@@ -167,7 +168,7 @@ function calls(g) {
         ['connections', 'update', idOf('shopify_connections'), { 'config.priceFactor': null, 'config.titlePrefix': 'T', updatedAt: day(9) }],
         ['connections', 'addApiKey', idOf('shopify_connections'), key()], ['connections', 'updateApiKey', idOf('shopify_connections'), keyIdOf('shopify_connections'), { isActive: false, revokedAt: day(3) }],
         ['connections', 'claimPending', idOf('shopify_connections'), { status: 'active' }], ['connections', 'mergePending', idOf('shopify_connections'), '6c0000000000000000000009', { status: 'active' }],
-        ['connections', 'markUninstalled', 'two.example.com'], ['connections', 'removeByShop', 'three.example.com'], ['connections', 'remove', idOf('shopify_connections')],
+        ['connections', 'markUninstalled', 'two.example.com'], ['connections', 'removeByShop', 'three.example.com'], ['connections', 'remove', idOf('shopify_connections')], ['connections', 'removePending', idOf('shopify_connections')],
         ['productMap', 'upsertMany', cid, distinct(rows(), 'sku')], ['productMap', 'updateMany', cid, distinct(rows(), 'sku').map(({ sku }) => ({ sku, fields: { state: 'error', lastPushedAt: day(4) } }))],
         ['productMap', 'updateBySkus', cid, some([...TEXT, 12]), { state: 'x' }], ['productMap', 'updateByParents', cid, some([...TEXT, 12]), 'synced', { recreate: true }],
         ['productMap', 'removeBySkus', cid, some([...TEXT, 12])], ['syncJobs', 'failRunning', 'gone', pick([undefined, cid])], ['syncJobs', 'update', idOf('shopify_sync_jobs'), { status: 'done', error: null }],
@@ -180,6 +181,9 @@ function calls(g) {
     }
     return { reads, writes };
 }
+
+/** `claimPending` and `mergePending` are only there for whoever holds the shop. */
+const call = (repository, method, args) => (repository[method] ? repository[method](...args) : repository.withShop('one.example.com', (rows, shop) => shop[method](...args)));
 
 const COUNTS_ONLY = new Set(['update', 'removeByConnection', 'setProgress', 'updateMany', 'save', 'ensure', 'backfillOwners']);
 
@@ -214,7 +218,7 @@ test('both databases give the same results', { skip: mongoUrl ? false : 'needs T
                 const last = args.at(-1);
                 const rule = last && typeof last === 'object' && ('by' in last || 'without' in last) ? args.pop() : {};
                 const outcome = async (repositories) => {
-                    try { return comparable(await repositories[repository][method](...structuredClone(args)), known); } catch (error) { return `threw ${error.name}`; }
+                    try { return comparable(await call(repositories[repository], method, structuredClone(args)), known); } catch (error) { return `threw ${error.name}`; }
                 };
                 const [want, got] = [await outcome(onMongo), await outcome(onPostgres)];
                 const where = `seed ${seed}: ${repository}.${method}(${JSON.stringify(args)})`;
@@ -226,10 +230,10 @@ test('both databases give the same results', { skip: mongoUrl ? false : 'needs T
                 const strip = (d) => { if (rule.without && Array.isArray(d)) for (const row of d) for (const k of [rule.without].flat()) delete row[k]; return d; };
                 assert.deepEqual(unordered(strip(got)), unordered(strip(want)), where);
             };
-            for (const call of reads) await run(call);
-            for (const call of writes) {
-                const collectionsBefore = `seed ${seed}: after ${call[0]}.${call[1]}(${JSON.stringify(call.slice(2))})`;
-                await run(call);
+            for (const read of reads) await run(read);
+            for (const write of writes) {
+                const collectionsBefore = `seed ${seed}: after ${write[0]}.${write[1]}(${JSON.stringify(write.slice(2))})`;
+                await run(write);
                 for (const c of pg.COLLECTIONS) {
                     const want = comparable(await onMongo.database.collection(c).find({}).sort({ $natural: 1 }).toArray(), known);
                     const got = comparable(await pg.dump(c), known);

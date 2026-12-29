@@ -180,6 +180,7 @@ async function route(method, url, body, config) {
 function install() {
     require('./network-guard');
     const axios = require('axios');
+    axios.request = ({ url, method = 'GET', data = null, ...config }) => route(method.toUpperCase(), url, data, config);
     axios.post = (url, body, config = {}) => route('POST', url, body, config);
     axios.get = (url, config = {}) => route('GET', url, null, config);
     axios.head = (url, config = {}) => route('HEAD', url, null, config);

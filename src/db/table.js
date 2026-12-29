@@ -55,8 +55,8 @@ function defineTable(name, dates = []) {
         findById: (id) => table.findOne(sql`id = ${String(id).toLowerCase()}`),
 
         /** @returns {Promise<Object>} the document with its new id */
-        async insert({ _id = newId(), ...doc }) {
-            await sql`INSERT INTO ${sql(name)} (id, doc) VALUES (${_id}, ${json(doc)})`;
+        async insert({ _id = newId(), ...doc }, { db = sql } = {}) {
+            await db`INSERT INTO ${sql(name)} (id, doc) VALUES (${_id}, ${json(doc)})`;
             return { ...doc, _id };
         },
 

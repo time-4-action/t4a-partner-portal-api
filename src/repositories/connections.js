@@ -11,7 +11,6 @@ const { shopify_connections: table } = require('../db/tables');
 const own = (id) => sql`id = ${String(id).toLowerCase()}`;
 const lastFirst = () => sql`updated_at DESC NULLS LAST, seq`;
 
-const findByOwnerAndShop = (ownerSub, shopDomain) => table.findOne(sql`owner_sub IS NOT DISTINCT FROM ${ownerSub} AND shop_domain = ${shopDomain}`);
 const findPending = (shopDomain, claimTokenHash) => table.findOne(
     sql`shop_domain = ${shopDomain} AND status = 'pending' AND doc -> 'claimTokenHash' = ${json(claimTokenHash)}`
 );
@@ -42,33 +41,48 @@ const listSyncableByFeed = (feedId) => table.find(
     sql`${canSync()} AND (${sellsFeed(feedId).single} OR ${sellsFeed(feedId).listed})`, { only: ['shopDomain'] }
 );
 
-/** The one unclaimed row of the shop. @returns {Promise<Object>} */
-async function savePending(shopDomain, fields, defaults) {
-    const [row] = await sql`
-        INSERT INTO shopify_connections AS c (id, doc) VALUES (${newId()}, ${json({ ...defaults, ownerSub: null, shopDomain, ...fields })})
-        ON CONFLICT (owner_sub, shop_domain) DO UPDATE SET doc = ${withFields(sql`c.doc`, fields)}
-        RETURNING id, doc`;
-    return { _id: row.id, ...table.read(row.doc) };
-}
-
-/** Gives an unclaimed row its owner. */
-async function claimPending(id, fields) {
-    const [row] = await sql`
-        UPDATE shopify_connections SET doc = ${withFields(sql`doc`, fields)} - 'claimTokenHash' WHERE ${own(id)} RETURNING id, doc`;
-    return row ? { _id: row.id, ...table.read(row.doc) } : null;
-}
-
 /** Work on several stores takes turns, so two callers never wait for each other's rows. */
 const onSeveral = (run) => sql.begin(async (tx) => {
     await lock(tx, table.name);
     return run(tx);
 });
 
-/** Moves the unclaimed row's access to a row the owner already has. */
-const mergePending = (pendingId, ownedId, fields) => onSeveral(async (tx) => {
-    const owned = await table.updateById(ownedId, fields, { db: tx });
-    await table.remove(own(pendingId), { db: tx });
-    return owned;
+/** The one unclaimed row of the shop. @returns {Promise<Object>} */
+const savePending = (shopDomain, fields, defaults) => onSeveral(async (tx) => {
+    const [row] = await tx`
+        INSERT INTO shopify_connections AS c (id, doc) VALUES (${newId()}, ${json({ ...defaults, ownerSub: null, shopDomain, ...fields })})
+        ON CONFLICT (owner_sub, shop_domain) DO UPDATE SET doc = ${withFields(sql`c.doc`, fields)}
+        RETURNING id, doc`;
+    return { _id: row.id, ...table.read(row.doc) };
+});
+
+/**
+ * For deciding who a shop belongs to. `run` gets the shop's rows and what it may do with them, and
+ * nobody else can link, claim or remove the shop until it is done; an error undoes everything.
+ * @template T
+ * @param {string} shopDomain
+ * @param {(rows: Object[], shop: Object) => Promise<T>} run
+ * @returns {Promise<T>}
+ */
+const withShop = (shopDomain, run) => onSeveral(async (tx) => {
+    const db = { db: tx };
+    return run(await table.find(sql`shop_domain = ${shopDomain}`, db), {
+        insert: (doc) => table.insert(doc, db),
+        update: (id, fields) => table.updateById(id, fields, db),
+        /** Gives an unclaimed row its owner. */
+        async claimPending(id, fields) {
+            const [row] = await tx`
+                UPDATE shopify_connections SET doc = ${withFields(sql`doc`, fields)} - 'claimTokenHash' - 'startedBy'
+                WHERE ${own(id)} AND status = 'pending' RETURNING id, doc`;
+            return row ? { _id: row.id, ...table.read(row.doc) } : null;
+        },
+        /** Moves the unclaimed row's access to a row the owner already has. */
+        async mergePending(pendingId, ownedId, fields) {
+            const owned = await table.updateById(ownedId, fields, db);
+            await table.remove(own(pendingId), db);
+            return owned;
+        }
+    });
 });
 
 /** @returns {Promise<string[]>} ids of the shop's rows */
@@ -83,6 +97,8 @@ const markUninstalled = (shopDomain) => onSeveral(async (tx) => {
 const removeByShop = (shopDomain) => onSeveral((tx) => table.remove(sql`shop_domain = ${shopDomain}`, { db: tx }));
 
 const remove = async (id) => (await table.remove(own(id))).length > 0;
+/** Leaves the row alone when it has been claimed meanwhile. */
+const removePending = (id) => onSeveral(async (tx) => (await table.remove(sql`${own(id)} AND status = 'pending'`, { db: tx })).length > 0);
 
 /** Takes the feed out of every store's sources. @returns {Promise<number>} changes made */
 const unlinkFeed = (feedId) => onSeveral(async (tx) => {
@@ -106,7 +122,7 @@ const summariseByOwner = (subs) => retryRead(() => sql`
     GROUP BY owner_sub ORDER BY max(last_sync_at) DESC NULLS LAST, min(seq)`);
 
 module.exports = {
-    findById: table.findById, findByOwnerAndShop, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop,
-    listByOwner, listSyncable, listSyncableByFeed, insert: table.insert, update: table.updateById, savePending, claimPending, mergePending,
-    markUninstalled, removeByShop, remove, unlinkFeed, ...apiKeysOf(table), summariseByOwner
+    findById: table.findById, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop,
+    listByOwner, listSyncable, listSyncableByFeed, insert: table.insert, update: table.updateById, savePending, withShop,
+    markUninstalled, removeByShop, remove, removePending, unlinkFeed, ...apiKeysOf(table), summariseByOwner
 };

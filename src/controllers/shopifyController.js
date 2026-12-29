@@ -28,6 +28,7 @@ const ERROR_STATUS_MAP = {
     NOT_FOUND: 404,
     FORBIDDEN: 403,
     NOT_ACTIVE: 409,
+    STORE_IN_USE: 409,
     SYNC_BUSY: 409,
     SERVER_ERROR: 500
 };
@@ -139,6 +140,11 @@ function welcomeUrl(returnUrl) {
     } catch {
         return '/shopify-welcome';
     }
+}
+
+/** The query the portal pages read to claim a pending connection. */
+function claimQuery({ shop, claimToken }) {
+    return `shop=${encodeURIComponent(shop)}&claim=${encodeURIComponent(claimToken)}`;
 }
 
 /**
@@ -339,14 +345,26 @@ exports.entry = async (req, res) => {
 
 /**
  * GET /shopify/callback — OAuth redirect target. Verifies, persists, then 302s the browser
- * back to the portal UI. On error, redirects with a `?shopify=error` flag rather than a raw 500
- * (it's a user-facing browser navigation, not an API call).
+ * back to the portal UI, where a store that is new to the account is claimed while signed in. On
+ * error, redirects with a `?shopify=error` flag rather than a raw 500 (it's a user-facing browser
+ * navigation, not an API call).
  */
 exports.callback = async (req, res) => {
     const returnUrl = process.env.SHOPIFY_PORTAL_RETURN_URL || '/';
     try {
         const result = await oauthService.handleCallback(req.query);
         const sep = returnUrl.includes('?') ? '&' : '?';
+
+        // The store is already linked: open the portal on it, as the App URL does.
+        if (result.alreadyConnected) {
+            return res.redirect(`${returnUrl}${sep}shop=${encodeURIComponent(result.shop)}`);
+        }
+
+        // A portal user started this: back to the integration page, which claims the store for
+        // whoever is signed in there. Only the account that started it can.
+        if (result.pending && result.startedInPortal) {
+            return res.redirect(`${returnUrl}${sep}${claimQuery(result)}`);
+        }
 
         // Shopify-initiated install (merchant came from the App URL, not the portal): a PENDING
         // connection now holds the token. Send them to the public welcome page (explainer + sign-in
@@ -355,7 +373,7 @@ exports.callback = async (req, res) => {
         if (result.pending) {
             const welcomeBase = welcomeUrl(returnUrl);
             const wsep = welcomeBase.includes('?') ? '&' : '?';
-            return res.redirect(`${welcomeBase}${wsep}shop=${encodeURIComponent(result.shop)}&claim=${encodeURIComponent(result.claimToken)}`);
+            return res.redirect(`${welcomeBase}${wsep}${claimQuery(result)}`);
         }
 
         const { connection, webhooks } = result;
@@ -372,13 +390,15 @@ exports.callback = async (req, res) => {
 /**
  * GET /shopify/callback-custom — OAuth redirect target for a CUSTOM_OAUTH (Prerelease) install.
  * Verifies + persists using the customer's own app credentials, then 302s the browser back to the
- * Prerelease page. On error, redirects with `?shopify=error` rather than a raw 500.
+ * Prerelease page, which claims a store that is new to the account. On error, redirects with `?shopify=error` rather than a raw 500.
  */
 exports.callbackCustom = async (req, res) => {
     const returnUrl = prereleaseReturnUrl();
     const sep = returnUrl.includes('?') ? '&' : '?';
     try {
-        const { connection, webhooks } = await oauthService.handleCustomCallback(req.query);
+        const result = await oauthService.handleCustomCallback(req.query);
+        if (result.pending) return res.redirect(`${returnUrl}${sep}${claimQuery(result)}`);
+        const { connection, webhooks } = result;
         let target = `${returnUrl}${sep}shopify=connected&shop=${encodeURIComponent(connection.shopDomain)}`;
         if (webhooks.failed.length) target += '&webhooks=partial';
         res.redirect(target);
@@ -443,14 +463,17 @@ exports.decline = async (req, res) => {
             claimTokenHash: hashClaimToken(claimToken)
         });
         if (pending) {
-            // Best-effort self-uninstall so the app is removed from the merchant's admin too.
+            // Best-effort self-uninstall so the app is removed from the merchant's admin too, unless
+            // the store is linked through the same app.
             try {
-                const token = await tokenService.getValidAccessToken(pending._id);
-                await shopifyApi.uninstallApp(pending.shopDomain, token);
+                if (!(await connectionService.isAppInUse(pending))) {
+                    const token = await tokenService.getValidAccessToken(pending._id);
+                    await shopifyApi.uninstallApp(pending.shopDomain, token);
+                }
             } catch (err) {
                 console.warn('[shopify] decline self-uninstall failed (continuing):', err.code || err.message);
             }
-            await connectionService.deleteConnection(pending._id.toString());
+            await connectionService.deletePending(pending._id.toString());
         }
         res.json({ success: true });
     } catch (error) {
@@ -592,7 +615,7 @@ async function loadOwned(req) {
 exports.updateConfig = async (req, res) => {
     try {
         await loadOwned(req);
-        const updated = await connectionService.updateConnectionConfig(req.params.id, req.body || {});
+        const updated = await connectionService.updateConnectionConfig(req.params.id, req.body || {}, { email: authUser(req).email });
 
         // NOTE: the automatic "initial push" on first sync-ready save is intentionally DISABLED.
         // Saving the config never triggers a sync — the partner explicitly clicks "Sync now"

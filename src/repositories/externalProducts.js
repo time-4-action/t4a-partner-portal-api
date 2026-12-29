@@ -44,15 +44,18 @@ const deleteByFeed = (feedId) => sql.begin(async (tx) => {
     return (await table.remove(sql`feed_id = ${feedId}`, { db: tx })).length;
 });
 
-/** Products of the given feeds plus any product already in the category set, in name order. */
-const listForOverview = (exportId, feedIds) => table.find(
-    sql`${notSwitchedOff()} AND (feed_id = ANY(${feedIds}::text[]) OR ai_set_ids @> ARRAY[${exportId}]::text[])`,
+/** Only rows of these feeds; null means every feed. */
+const inFeeds = (visible) => (visible ? sql`feed_id = ANY(${visible}::text[])` : sql`true`);
+
+/** Products of the given feeds plus any product already in the category set, in name order, as far as they are visible. */
+const listForOverview = (exportId, feedIds, visible = null) => table.find(
+    sql`${notSwitchedOff()} AND ${inFeeds(visible)} AND (feed_id = ANY(${feedIds}::text[]) OR ai_set_ids @> ARRAY[${exportId}]::text[])`,
     { order: byName(), only: [...OVERVIEW_FIELDS, 'feedId', 'vendor'] }
 );
 
 const findFirstNamed = (feedId) => table.findOne(sql`${isNamed()} AND feed_id = ${feedId}`, { order: byName() });
-const listByCodes = (feedIds, codes) => table.find(
-    sql`feed_id = ANY(${feedIds}::text[]) AND code = ANY(${texts(codes)})`, { only: FACT_FIELDS }
+const listByCodes = (ownerSub, feedIds, codes) => table.find(
+    sql`owner_sub IS NOT DISTINCT FROM ${ownerSub} AND feed_id = ANY(${feedIds}::text[]) AND code = ANY(${texts(codes)})`, { only: FACT_FIELDS }
 );
 
 /**
@@ -90,6 +93,7 @@ async function replaceAiCategories(feedId, entries) {
 module.exports = {
     upsertMany, zeroStockMissingFromRun, delistMissingFromRun, listPublished, listByFeed, countByFeed, deleteByFeed,
     listForOverview, findFirstNamed, listByCodes, listNeedingAiCategory, replaceAiCategories,
-    replaceAiCategory: (id, exportId, category) => replaceAiCategory(table, id, exportId, category),
-    clearAiCategories: (exportId) => clearAiCategories(table, exportId)
+    /** `visible` as in `listForOverview`; a product of another feed counts as not found. */
+    replaceAiCategory: (id, exportId, category, visible = null) => replaceAiCategory(table, id, exportId, category, inFeeds(visible)),
+    clearAiCategories: (exportId, visible = null) => clearAiCategories(table, exportId, inFeeds(visible))
 };
