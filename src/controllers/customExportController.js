@@ -1,5 +1,22 @@
 const customExportService = require('../services/customExport.service');
 const { recordActivity } = require('../services/activity.service');
+const { isStaff } = require('../utils/staff');
+
+/**
+ * An export as it leaves the API: never a key hash, and who it is shared with and which keys it has
+ * only for its owner and for staff.
+ */
+function publicExport(config, req) {
+    const { accessList, apiKeys, ...rest } = config;
+    const sub = req.auth?.payload?.sub;
+    const isOwner = Boolean(sub) && config.owner?.sub === sub;
+    if (!isOwner && !isStaff(req)) return rest;
+    return {
+        ...rest,
+        accessList: accessList || [],
+        apiKeys: (apiKeys || []).map(({ keyHash, ...key }) => key)
+    };
+}
 
 /**
  * Records an export-download event against the partner who triggered it.
@@ -57,7 +74,7 @@ exports.createConfig = async (req, res) => {
             email: req.auth?.payload?.email || null
         };
         const config = await customExportService.createExportConfig(req.body, ownerContext);
-        res.status(201).json({ success: true, data: config });
+        res.status(201).json({ success: true, data: publicExport(config, req) });
     } catch (error) {
         handleError(res, error);
     }
@@ -89,7 +106,7 @@ exports.getAllConfigs = async (req, res) => {
         };
 
         const configs = await customExportService.getAllExportConfigs(options, authContext);
-        res.json({ success: true, count: configs.length, data: configs });
+        res.json({ success: true, count: configs.length, data: configs.map((c) => publicExport(c, req)) });
     } catch (error) {
         handleError(res, error);
     }
@@ -108,7 +125,7 @@ exports.getConfigById = async (req, res) => {
                 code: 'NOT_FOUND'
             });
         }
-        res.json({ success: true, data: config });
+        res.json({ success: true, data: publicExport(config, req) });
     } catch (error) {
         handleError(res, error);
     }
@@ -120,7 +137,7 @@ exports.getConfigById = async (req, res) => {
 exports.updateConfig = async (req, res) => {
     try {
         const config = await customExportService.updateExportConfig(req.params.id, req.body);
-        res.json({ success: true, data: config });
+        res.json({ success: true, data: publicExport(config, req) });
     } catch (error) {
         handleError(res, error);
     }

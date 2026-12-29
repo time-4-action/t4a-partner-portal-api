@@ -125,10 +125,17 @@ layered by `requireExportAccess` and `requireOwner`:
 | **API key** | Only if the key's `exportId` equals `:id` |
 | **JWT owner** | `config.owner.sub === token.sub` |
 | **JWT grantee** | `sub` or `email` present in `config.accessList` |
-| **Legacy docs** | Configs with `owner.sub === null` are open to all `export`-role users (migration compatibility) |
+| **Configs without an owner** | Every `export`-role user can view and download them; only staff can change them |
 
 `requireOwner` narrows the above to the owner only (used for destructive and
-management operations: update, delete, key management, access management).
+management operations: update, delete, key management, access management). A config
+without an owner is managed by staff. Its existing API keys keep working.
+
+**Staff** are people whose roles claim holds `admin` or `partners-admin`, the roles
+that open the Partners section of t4a-admin (`src/utils/staff.js`).
+
+`accessList` and `apiKeys` are part of an export only in answers to its owner and to
+staff. No answer holds a key hash.
 
 Failures: `400` invalid ObjectId · `404` export not found/inactive · `403` not authorized.
 

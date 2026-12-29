@@ -37,11 +37,11 @@ back to the published-only view rather than erroring. See
 | `GET` | `/api/product` | Optional key | List all products |
 | `GET` | `/api/product/search` | Optional key | Search by name / code / EAN |
 | `GET` | `/api/product/:code` | Optional key | Single product by code or token |
-| `GET` | `/api/product/tsv/:exportId` | Public | Products as TSV (name + AI category) |
-| `GET` | `/api/product/with-ai-categories` | Public | Products with AI category for an export |
-| `PUT` | `/api/product/:id/ai-category` | Public | Set a product's AI category |
-| `DELETE` | `/api/product/:id/ai-category/:exportId` | Public | Remove a product's AI category |
-| `DELETE` | `/api/product/ai-categories/export/:exportId` | Public | Clear all AI categories for an export |
+| `GET` | `/api/product/tsv/:exportId` | JWT+role | Products as TSV (name + AI category) |
+| `GET` | `/api/product/with-ai-categories` | JWT+role | Products with AI category for an export |
+| `PUT` | `/api/product/:id/ai-category` | JWT+role | Set a product's AI category |
+| `DELETE` | `/api/product/:id/ai-category/:exportId` | JWT+role | Remove a product's AI category |
+| `DELETE` | `/api/product/ai-categories/export/:exportId` | JWT+role | Clear all AI categories for an export |
 
 > "Optional key" = published-only unless a valid `x-api-key` is supplied.
 
@@ -187,6 +187,10 @@ product with its resolved category for that export:
 ```
 
 `aiCategory` is `null` when the product has no category for that export.
+
+Products of Own Source feeds are listed only for the owner of the feed and for staff.
+The same holds for setting, removing and clearing categories: a product of another
+account's feed is `404`, and clearing a set leaves it as it is.
 
 ### Set a product's AI category
 

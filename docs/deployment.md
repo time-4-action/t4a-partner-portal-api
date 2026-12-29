@@ -108,8 +108,10 @@ the VM and, in `DEPLOY_DIR` (default `/data/stack/apps/time-4-action/export/api`
    (read with `docker compose port`) to answer 200;
 4. checks the container reports `APP_VERSION` equal to the commit SHA.
 
-If 3 or 4 fails it prints the logs, rolls back to the recorded image and fails
-the run. **verify** then requests `/api/export/healthz` on the public URL
+If 3 or 4 fails it prints the state of the container (status, exit code,
+restarts), rolls back to the recorded image and fails the run. The workflow log
+is public, so it never prints the service's own log: read that on the server with
+`docker compose logs t4a-partner-portal-api`. **verify** then requests `/api/export/healthz` on the public URL
 (`https://api.time-4-action.com`, override with the `PRODUCTION_URL` repository
 variable).
 

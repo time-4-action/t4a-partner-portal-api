@@ -1,5 +1,6 @@
 const { getDb } = require('../services/db/mongo.service');
 const { ObjectId } = require('mongodb');
+const { isStaff } = require('../utils/staff');
 
 const COLLECTION_NAME = 'export_configs';
 
@@ -10,7 +11,7 @@ const COLLECTION_NAME = 'export_configs';
  * - API key: req.authContext.exportId must match req.params.id
  * - JWT owner: config.owner.sub === sub
  * - JWT grantee: sub or email appears in config.accessList
- * - Legacy docs (owner.sub === null): accessible to all export-role users during transition
+ * - Legacy docs (owner.sub === null): readable by all export-role users; see requireOwner for changes
  *
  * Attaches config to req.exportConfig on success.
  */
@@ -78,8 +79,8 @@ async function requireExportAccess(req, res, next) {
 /**
  * Middleware that enforces owner-only access.
  * Must run after requireExportAccess (relies on req.exportConfig).
- * Legacy docs (owner.sub === null) are treated as ownerless and pass through,
- * consistent with requireExportAccess behaviour during the migration period.
+ * Legacy docs (owner.sub === null) can be read by everyone with the export role, but only
+ * Time 4 Action staff may change them.
  */
 function requireOwner(req, res, next) {
     const config = req.exportConfig;
@@ -88,9 +89,10 @@ function requireOwner(req, res, next) {
         return res.status(403).json({ message: 'Owner access required' });
     }
 
-    // Legacy docs (owner not set or owner.sub is null) — no owner to enforce
+    // Legacy docs (owner not set or owner.sub is null) — shared by everyone, so staff look after them
     if (!config.owner || config.owner.sub === null || config.owner.sub === undefined) {
-        return next();
+        if (isStaff(req)) return next();
+        return res.status(403).json({ message: 'This export is shared by all partners. Only Time 4 Action can change it.' });
     }
 
     const sub = req.authContext?.sub || req.auth?.payload?.sub;

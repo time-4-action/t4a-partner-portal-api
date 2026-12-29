@@ -3,6 +3,7 @@ const connectionService = require('../services/shopify/shopifyConnection.service
 const tokenService = require('../services/shopify/shopifyToken.service');
 const shopifyApi = require('../services/shopify/shopifyApi.service');
 const shopifyGraphql = require('../services/shopify/shopifyGraphql.service');
+const pendingCleanup = require('../services/shopify/pendingCleanup.service');
 const syncService = require('../services/shopify/shopifySync.service');
 const syncJobs = require('../services/shopify/shopifySyncJobs.service');
 const productMap = require('../services/shopify/shopifyProductMap.service');
@@ -28,6 +29,7 @@ const ERROR_STATUS_MAP = {
     NOT_FOUND: 404,
     FORBIDDEN: 403,
     NOT_ACTIVE: 409,
+    STORE_IN_USE: 409,
     SYNC_BUSY: 409,
     SERVER_ERROR: 500
 };
@@ -139,6 +141,11 @@ function welcomeUrl(returnUrl) {
     } catch {
         return '/shopify-welcome';
     }
+}
+
+/** The query the portal pages read to claim a pending connection. */
+function claimQuery({ shop, claimToken }) {
+    return `shop=${encodeURIComponent(shop)}&claim=${encodeURIComponent(claimToken)}`;
 }
 
 /**
@@ -339,14 +346,26 @@ exports.entry = async (req, res) => {
 
 /**
  * GET /shopify/callback — OAuth redirect target. Verifies, persists, then 302s the browser
- * back to the portal UI. On error, redirects with a `?shopify=error` flag rather than a raw 500
- * (it's a user-facing browser navigation, not an API call).
+ * back to the portal UI, where a store that is new to the account is claimed while signed in. On
+ * error, redirects with a `?shopify=error` flag rather than a raw 500 (it's a user-facing browser
+ * navigation, not an API call).
  */
 exports.callback = async (req, res) => {
     const returnUrl = process.env.SHOPIFY_PORTAL_RETURN_URL || '/';
     try {
         const result = await oauthService.handleCallback(req.query);
         const sep = returnUrl.includes('?') ? '&' : '?';
+
+        // The store is already linked: open the portal on it, as the App URL does.
+        if (result.alreadyConnected) {
+            return res.redirect(`${returnUrl}${sep}shop=${encodeURIComponent(result.shop)}`);
+        }
+
+        // A portal user started this: back to the integration page, which claims the store for
+        // whoever is signed in there. Only the account that started it can.
+        if (result.pending && result.startedInPortal) {
+            return res.redirect(`${returnUrl}${sep}${claimQuery(result)}`);
+        }
 
         // Shopify-initiated install (merchant came from the App URL, not the portal): a PENDING
         // connection now holds the token. Send them to the public welcome page (explainer + sign-in
@@ -355,7 +374,7 @@ exports.callback = async (req, res) => {
         if (result.pending) {
             const welcomeBase = welcomeUrl(returnUrl);
             const wsep = welcomeBase.includes('?') ? '&' : '?';
-            return res.redirect(`${welcomeBase}${wsep}shop=${encodeURIComponent(result.shop)}&claim=${encodeURIComponent(result.claimToken)}`);
+            return res.redirect(`${welcomeBase}${wsep}${claimQuery(result)}`);
         }
 
         const { connection, webhooks } = result;
@@ -372,13 +391,15 @@ exports.callback = async (req, res) => {
 /**
  * GET /shopify/callback-custom — OAuth redirect target for a CUSTOM_OAUTH (Prerelease) install.
  * Verifies + persists using the customer's own app credentials, then 302s the browser back to the
- * Prerelease page. On error, redirects with `?shopify=error` rather than a raw 500.
+ * Prerelease page, which claims a store that is new to the account. On error, redirects with `?shopify=error` rather than a raw 500.
  */
 exports.callbackCustom = async (req, res) => {
     const returnUrl = prereleaseReturnUrl();
     const sep = returnUrl.includes('?') ? '&' : '?';
     try {
-        const { connection, webhooks } = await oauthService.handleCustomCallback(req.query);
+        const result = await oauthService.handleCustomCallback(req.query);
+        if (result.pending) return res.redirect(`${returnUrl}${sep}${claimQuery(result)}`);
+        const { connection, webhooks } = result;
         let target = `${returnUrl}${sep}shopify=connected&shop=${encodeURIComponent(connection.shopDomain)}`;
         if (webhooks.failed.length) target += '&webhooks=partial';
         res.redirect(target);
@@ -442,16 +463,7 @@ exports.decline = async (req, res) => {
             shopDomain: shop,
             claimTokenHash: hashClaimToken(claimToken)
         });
-        if (pending) {
-            // Best-effort self-uninstall so the app is removed from the merchant's admin too.
-            try {
-                const token = await tokenService.getValidAccessToken(pending._id);
-                await shopifyApi.uninstallApp(pending.shopDomain, token);
-            } catch (err) {
-                console.warn('[shopify] decline self-uninstall failed (continuing):', err.code || err.message);
-            }
-            await connectionService.deleteConnection(pending._id.toString());
-        }
+        if (pending) await pendingCleanup.removePending(pending);
         res.json({ success: true });
     } catch (error) {
         handleError(res, error);
@@ -488,13 +500,14 @@ async function loadLiveShopData(connection) {
             // A 401 on a token we believe is valid means it's been revoked — i.e. the app was
             // uninstalled in Shopify. The `app/uninstalled` webhook may never have reached us
             // (Shopify can't POST to a localhost/unreachable dev API), so detect it lazily here
-            // and mirror exactly what the webhook does: mark the connection uninstalled (hides it
-            // from the portal list) and drop its product map. The UI removes it from the switcher.
+            // and mirror what the webhook does, for this connection: mark it uninstalled (hides it
+            // from the portal list) and drop its product map. The token says nothing about another
+            // account's connection to the same shop. The UI removes it from the switcher.
             if (err.code === 'SHOPIFY_AUTH' && err.status === 401) {
                 try {
-                    const ids = await connectionService.markUninstalledByShop(connection.shopDomain);
-                    await Promise.all(ids.map((id) => productMap.deleteForConnection(id)));
-                    console.log(`[shopify] detected uninstall on load: ${connection.shopDomain} (${ids.length} connection(s))`);
+                    await connectionService.setStatus(connection._id, 'uninstalled', { accessTokenEnc: null, refreshTokenEnc: null });
+                    await productMap.deleteForConnection(connection._id);
+                    console.log(`[shopify] detected uninstall on load: ${connection.shopDomain}`);
                 } catch (markErr) {
                     console.error('[shopify] failed to mark uninstalled:', markErr.message);
                 }
@@ -592,7 +605,7 @@ async function loadOwned(req) {
 exports.updateConfig = async (req, res) => {
     try {
         await loadOwned(req);
-        const updated = await connectionService.updateConnectionConfig(req.params.id, req.body || {});
+        const updated = await connectionService.updateConnectionConfig(req.params.id, req.body || {}, { email: authUser(req).email });
 
         // NOTE: the automatic "initial push" on first sync-ready save is intentionally DISABLED.
         // Saving the config never triggers a sync — the partner explicitly clicks "Sync now"
@@ -699,7 +712,8 @@ exports.disconnect = async (req, res) => {
         // our record — the merchant's app card may linger but it has no working access either way.
         // Skipped for custom-app (Prerelease) connections: there is no OAuth app to uninstall — the
         // merchant owns that custom app in their own admin — so we just drop our record and token.
-        if (connection.authMethod !== 'custom_app') {
+        // Skipped too when another account is linked to the store through the same app.
+        if (connection.authMethod !== 'custom_app' && !(await connectionService.isAppSharedWithOther(connection))) {
             try {
                 const token = await tokenService.getValidAccessToken(connection._id);
                 await shopifyApi.uninstallApp(connection.shopDomain, token);
@@ -771,58 +785,63 @@ exports.revokeApiKey = async (req, res) => {
 };
 
 /**
- * POST /shopify/webhooks — single HMAC-verified endpoint for all topics; dispatches by the
- * `X-Shopify-Topic` header. Always responds 200 quickly (Shopify retries on non-2xx); the
- * GDPR topics are acknowledged even though this is a one-way push app holding no customer data.
+ * Which app signed a webhook: the shared app, or a bring-your-own app of one of the shop's
+ * connections, which signs with its own secret. Returns its {@link connectionService.appOf} value, or
+ * null when no known secret matches. Best-effort — a lookup/decrypt error just means "not verified".
  */
-/**
- * Fallback webhook verification for custom_oauth (bring-your-own-app) connections: a webhook from
- * such an app is signed with THAT app's secret, not our shared one. Look up the shop's connections
- * and try each stored app secret. Best-effort — any lookup/decrypt error just means "not verified".
- */
-async function verifyWebhookForShop(rawBody, hmac, shopDomain) {
-    if (!shopDomain || !hmac) return false;
+async function signingApp(rawBody, hmac, shopDomain) {
+    if (verifyWebhookHmac(rawBody, hmac)) return connectionService.SHARED_APP;
+    if (!shopDomain || !hmac) return null;
     let conns;
     try {
         conns = await connectionService.findRawByShopDomain(shopDomain);
     } catch {
-        return false;
+        return null;
     }
     for (const c of conns) {
         if (c.authMethod === 'custom_oauth' && c.appClientSecretEnc) {
             try {
-                if (verifyWebhookHmacWithSecret(rawBody, hmac, decryptToken(c.appClientSecretEnc))) return true;
+                if (verifyWebhookHmacWithSecret(rawBody, hmac, decryptToken(c.appClientSecretEnc))) return connectionService.appOf(c);
             } catch {
                 // try the next connection
             }
         }
     }
-    return false;
+    return null;
 }
 
+/**
+ * POST /shopify/webhooks — single HMAC-verified endpoint for all topics; dispatches by the
+ * `X-Shopify-Topic` header. Always responds 200 quickly (Shopify retries on non-2xx); the
+ * GDPR topics are acknowledged even though this is a one-way push app holding no customer data.
+ * A shop can be linked through more than one app, so a topic only touches the connections of the
+ * app that signed it.
+ */
 exports.webhook = async (req, res) => {
     const hmac = req.get('X-Shopify-Hmac-Sha256');
     const topic = req.get('X-Shopify-Topic');
     const shopDomain = req.get('X-Shopify-Shop-Domain');
 
-    if (!verifyWebhookHmac(req.rawBody, hmac) && !(await verifyWebhookForShop(req.rawBody, hmac, shopDomain))) {
+    const app = await signingApp(req.rawBody, hmac, shopDomain);
+    if (!app) {
         return res.status(401).json({ message: 'Invalid webhook HMAC' });
     }
 
     try {
         switch (topic) {
             case 'app/uninstalled': {
-                // Merchant removed the app in Shopify → mark our connection(s) uninstalled (which
+                // Merchant removed the app in Shopify → mark its connection(s) uninstalled (which
                 // hides them from the portal) and drop their product maps so a reinstall re-matches.
-                const ids = await connectionService.markUninstalledByShop(shopDomain);
+                const ids = await connectionService.markUninstalledByApp(shopDomain, app);
                 await Promise.all(ids.map((id) => productMap.deleteForConnection(id)));
                 console.log(`[shopify] app uninstalled: ${shopDomain} (${ids.length} connection(s))`);
                 break;
             }
             case 'shop/redact': {
-                // Sent ~48h after uninstall. Erase everything still held for the shop: the
-                // residual connection row (domain, owner, config), product maps and sync history.
-                const ids = await connectionService.deleteByShopDomain(shopDomain);
+                // Sent ~48h after uninstall. Erase everything still held for the shop through this
+                // app: the residual connection row (domain, owner, config), product maps and sync
+                // history.
+                const ids = await connectionService.deleteByApp(shopDomain, app);
                 await Promise.all(ids.flatMap((id) => [
                     productMap.deleteForConnection(id),
                     syncJobs.deleteForConnection(id)

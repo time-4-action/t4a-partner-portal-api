@@ -142,7 +142,7 @@ async function supplierFacts(connection, shopifyProductIds) {
     const projection = { code: 1, product_name: 1, vendor: 1, categories: 1, tags: 1, detailed_description: 1, ai_categories: 1 };
     const [feedRows, catalogueRows] = await Promise.all([
         feedIds.length
-            ? db.collection('external_products').find({ feedId: { $in: feedIds }, code: { $in: codes } }, { projection }).toArray()
+            ? db.collection('external_products').find({ feedId: { $in: feedIds }, ownerSub: connection.ownerSub, code: { $in: codes } }, { projection }).toArray()
             : Promise.resolve([]),
         db.collection('products').find({ code: { $in: codes } }, { projection }).toArray()
     ]);

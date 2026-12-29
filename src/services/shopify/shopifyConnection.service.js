@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { getDb } = require('../db/mongo.service');
 const { ObjectId } = require('mongodb');
 const { encryptToken } = require('./crypto.service');
+const { assertSourcesAllowed } = require('../sourceAccess.service');
 const { normalizePriceFactor } = require('./priceFactor.util');
 const { normalizePriceRounding, DEFAULT_PRICE_ROUNDING } = require('./priceRounding.util');
 const {
@@ -17,6 +18,8 @@ const {
  */
 
 const COLLECTION_NAME = 'shopify_connections';
+/** {@link appOf} of the portal's own Shopify app. */
+const SHARED_APP = 'shared';
 // Short-lived pre-OAuth registrations for the "bring your own OAuth app" (custom_oauth) flow: the
 // portal user's app credentials are parked here between "Connect" (build install URL) and the OAuth
 // callback, keyed by an id carried in the signed `state`. TTL-swept an hour after creation.
@@ -158,9 +161,42 @@ const DEFAULT_CONFIG = {
 function toPublic(conn) {
     if (!conn) return null;
     // Strip every at-rest secret before a connection leaves the service: the encrypted access +
-    // refresh tokens AND a custom_oauth app's encrypted client secret.
-    const { accessTokenEnc, refreshTokenEnc, appClientSecretEnc, ...rest } = conn;
-    return { ...rest, _id: conn._id.toString(), connected: conn.status === 'active' };
+    // refresh tokens, a custom_oauth app's encrypted client secret, and the claim / API key hashes.
+    const { accessTokenEnc, refreshTokenEnc, appClientSecretEnc, claimTokenHash, startedBy, apiKeys, ...rest } = conn;
+    return {
+        ...rest,
+        ...(apiKeys ? { apiKeys: apiKeys.map(({ keyHash, ...key }) => key) } : {}),
+        _id: conn._id.toString(),
+        connected: conn.status === 'active'
+    };
+}
+
+/**
+ * How a shop stands towards one portal account: `own` is that account's active connection,
+ * `inUse` is true when the shop is active under any account and `inUseByOther` when it is active
+ * under a different one.
+ */
+async function getShopOwnership(shopDomain, ownerSub) {
+    const active = (await findRawByShopDomain(shopDomain)).filter((r) => r.ownerSub && r.status === 'active');
+    return {
+        own: active.find((r) => r.ownerSub === ownerSub) || null,
+        inUse: active.length > 0,
+        inUseByOther: active.some((r) => r.ownerSub !== ownerSub)
+    };
+}
+
+/**
+ * Throws STORE_IN_USE when the shop is active under another portal account. An account whose own
+ * connection to the shop is active can always refresh it.
+ */
+async function assertShopAvailable(shopDomain, ownerSub) {
+    const { own, inUseByOther } = await getShopOwnership(shopDomain, ownerSub);
+    if (inUseByOther && !own) {
+        throw Object.assign(
+            new Error('This store is already connected to another portal account. Disconnect it there first, or uninstall the app in Shopify, then connect it again.'),
+            { code: 'STORE_IN_USE' }
+        );
+    }
 }
 
 /** Seconds-from-now → absolute Date, or null when the input is missing. */
@@ -179,6 +215,7 @@ async function upsertConnection({ ownerSub, ownerEmail, shopDomain, accessToken,
     const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
 
+    await assertShopAvailable(shopDomain, ownerSub);
     const existing = await collection.findOne({ ownerSub, shopDomain });
 
     const setFields = {
@@ -233,6 +270,7 @@ async function upsertCustomAppConnection({ ownerSub, ownerEmail, shopDomain, acc
     const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
 
+    await assertShopAvailable(shopDomain, ownerSub);
     const existing = await collection.findOne({ ownerSub, shopDomain });
 
     const setFields = {
@@ -319,6 +357,7 @@ async function upsertCustomOAuthConnection({ ownerSub, ownerEmail, shopDomain, a
     const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
 
+    await assertShopAvailable(shopDomain, ownerSub);
     const existing = await collection.findOne({ ownerSub, shopDomain });
 
     const setFields = {
@@ -367,15 +406,17 @@ async function findRawByShopDomain(shopDomain) {
 }
 
 /**
- * Creates (or refreshes) a PENDING connection for a Shopify-initiated install — the merchant
- * approved OAuth from the App URL before signing into the portal, so we hold the token but have
- * no owner yet. `ownerSub` is null and `status` is 'pending'; the row is claimed (→ active) when an
- * approved partner signs in, or uninstalled+deleted on decline / by the cleanup sweep. Keyed by
+ * Creates (or refreshes) a PENDING connection for an approved install that nobody has linked yet:
+ * the merchant came from the App URL, or a portal user started it (`startedBy`, their Auth0 sub;
+ * only that account can then claim it). `customApp` carries the credentials of a bring-your-own app.
+ * We hold the token but have no owner yet. `ownerSub` is null and `status` is 'pending'; the row is
+ * claimed (→ active) when an approved partner signs in, or uninstalled+deleted on decline / by the
+ * cleanup sweep. Keyed by
  * `(ownerSub: null, shopDomain)` so a repeat install just refreshes the same pending row rather
  * than duplicating (and `createdAt` is bumped so the sweep clock restarts on each attempt).
  * @returns {Promise<Object>} the public-shaped pending connection
  */
-async function createPendingConnection({ shopDomain, accessToken, refreshToken, expiresIn, refreshTokenExpiresIn, scopes, shopInfo, claimTokenHash }) {
+async function createPendingConnection({ shopDomain, accessToken, refreshToken, expiresIn, refreshTokenExpiresIn, scopes, shopInfo, claimTokenHash, startedBy = null, customApp = null }) {
     const db = getDb();
     const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
@@ -392,6 +433,10 @@ async function createPendingConnection({ shopDomain, accessToken, refreshToken, 
         shopCurrency: shopInfo?.currency || null,
         status: 'pending',
         claimTokenHash,
+        startedBy,
+        authMethod: customApp ? 'custom_oauth' : 'oauth',
+        appClientId: customApp ? customApp.clientId : null,
+        appClientSecretEnc: customApp ? encryptToken(customApp.clientSecret) : null,
         createdAt: now,
         updatedAt: now
     };
@@ -403,10 +448,16 @@ async function createPendingConnection({ shopDomain, accessToken, refreshToken, 
     return toPublic(await collection.findOne({ ownerSub: null, shopDomain }));
 }
 
+const claimGone = () => Object.assign(
+    new Error('This link was already used or has expired. Connect the store again.'),
+    { code: 'NOT_FOUND' }
+);
+
 /**
  * Binds a pending connection to a signed-in (approved) portal user, making it active. Authorized
- * by the one-time claim token (its hash). Idempotent — a double submit (RSC re-render / refresh)
- * after the first claim returns the now-active connection instead of erroring. If the user already
+ * by the one-time claim token (its hash). Refused when another account started the install
+ * (FORBIDDEN) or the shop is active under another account (STORE_IN_USE). Idempotent — a double
+ * submit (RSC re-render / refresh) after the first claim returns the now-active connection instead of erroring. If the user already
  * owns a row for this shop (a reconnect), the fresh token is moved onto it and the pending row is
  * dropped, so the `(ownerSub, shopDomain)` unique index is never violated.
  * @returns {Promise<Object>} the public-shaped active connection
@@ -420,13 +471,21 @@ async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ow
     if (!pending) {
         const already = await collection.findOne({ ownerSub, shopDomain });
         if (already && already.status === 'active') return toPublic(already);
-        const error = new Error('No pending connection to claim for this store.');
-        error.code = 'NOT_FOUND';
-        throw error;
+        await assertShopAvailable(shopDomain, ownerSub);
+        throw claimGone();
     }
 
+    if (pending.startedBy && pending.startedBy !== ownerSub) {
+        const error = new Error('This connection was started from another portal account. Connect the store from your own account.');
+        error.code = 'FORBIDDEN';
+        throw error;
+    }
+    await assertShopAvailable(shopDomain, ownerSub);
+
+    // Of two claims at the same moment only one takes the row; the other one ends here.
     const existingOwned = await collection.findOne({ ownerSub, shopDomain });
     if (existingOwned) {
+        if (!(await takePendingConnection(pending))) throw claimGone();
         await collection.updateOne(
             { _id: existingOwned._id },
             { $set: {
@@ -437,7 +496,10 @@ async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ow
                 scopes: pending.scopes,
                 // A pending row always comes from OAuth — stamp it so claiming onto a store that was
                 // previously connected via the custom-app (Prerelease) flow clears that marker.
-                authMethod: 'oauth',
+                authMethod: pending.authMethod || 'oauth',
+                ...(pending.authMethod === 'custom_oauth'
+                    ? { appClientId: pending.appClientId, appClientSecretEnc: pending.appClientSecretEnc }
+                    : {}),
                 shopName: pending.shopName || existingOwned.shopName || null,
                 shopCurrency: pending.shopCurrency || existingOwned.shopCurrency || null,
                 ownerEmail: ownerEmail || existingOwned.ownerEmail || null,
@@ -445,15 +507,47 @@ async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ow
                 updatedAt: now
             } }
         );
-        await collection.deleteOne({ _id: pending._id });
         return toPublic(await collection.findOne({ _id: existingOwned._id }));
     }
 
-    await collection.updateOne(
-        { _id: pending._id },
-        { $set: { ownerSub, ownerEmail: ownerEmail || null, status: 'active', updatedAt: now }, $unset: { claimTokenHash: '' } }
+    const { matchedCount } = await collection.updateOne(
+        { _id: pending._id, status: 'pending', claimTokenHash },
+        { $set: { ownerSub, ownerEmail: ownerEmail || null, status: 'active', updatedAt: now }, $unset: { claimTokenHash: '', startedBy: '' } }
     );
+    if (!matchedCount) throw claimGone();
     return toPublic(await collection.findOne({ _id: pending._id }));
+}
+
+/**
+ * Which Shopify app a connection was made with: `shared` for the portal's own app, `own:<client id>`
+ * for a bring-your-own app, null for a pasted token (its app is the merchant's and unknown to us).
+ * A row without `authMethod` is `shared`: every other kind has stored it since it exists.
+ */
+function appOf(conn) {
+    if (conn.authMethod === 'custom_app') return null;
+    if (conn.authMethod === 'custom_oauth' && conn.appClientId !== process.env.SHOPIFY_API_KEY) return `own:${conn.appClientId}`;
+    return SHARED_APP;
+}
+
+/** Raw connections of a shop that are linked to an account now, also ones waiting for a reconnect. */
+async function findLinkedByShop(shopDomain) {
+    return (await findRawByShopDomain(shopDomain)).filter((r) => r.ownerSub && ['active', 'error'].includes(r.status));
+}
+
+/** True when another linked connection of the shop uses the same app, so uninstalling it would cut that off. */
+async function isAppSharedWithOther(conn) {
+    const app = appOf(conn);
+    return (await findLinkedByShop(conn.shopDomain)).some((r) => r._id.toString() !== conn._id.toString() && appOf(r) === app);
+}
+
+/**
+ * Removes a pending connection, unless it was claimed or replaced by a newer install in the
+ * meantime. Finding and removing are one step, so either the claim gets the row or the caller does.
+ * @param {Object} pending - raw pending row, as read before
+ * @returns {Promise<Object|null>} the removed raw row (INCLUDING tokens), or null
+ */
+async function takePendingConnection(pending) {
+    return getDb().collection(COLLECTION_NAME).findOneAndDelete({ _id: pending._id, status: 'pending', claimTokenHash: pending.claimTokenHash });
 }
 
 /**
@@ -602,11 +696,29 @@ async function getConnectionWithToken(id) {
     return db.collection(COLLECTION_NAME).findOne({ _id: new ObjectId(id) });
 }
 
+/** Every source a config (or a patch of one) names, in each of the three shapes it can have. */
+function configSources(config = {}) {
+    return [
+        ...(Array.isArray(config.scopes) ? config.scopes : []),
+        config.scope,
+        config.exportConfigId ? { type: 'export_config', exportConfigId: config.exportConfigId } : null
+    ].filter(Boolean);
+}
+
 /**
  * Updates the per-connection sync config and/or chosen Shopify location.
  * Only whitelisted keys are accepted. Returns the public-shaped connection.
+ *
+ * A source added by the patch must be one the store's owner may use. Sources the store already has
+ * are not checked again here, so a source that is no longer allowed can still be switched off or
+ * removed one at a time; the run refuses it until then.
+ *
+ * @param {string} id
+ * @param {Object} patch
+ * @param {{ email?: string }} [opts] - the owner's email from the current login. Kept on the
+ *   connection, because runs find the exports shared with the owner by it.
  */
-async function updateConnectionConfig(id, patch) {
+async function updateConnectionConfig(id, patch, { email } = {}) {
     if (!ObjectId.isValid(id)) {
         const error = new Error('Invalid connection id');
         error.code = 'INVALID_ID';
@@ -640,6 +752,13 @@ async function updateConnectionConfig(id, patch) {
         'scopes'
     ];
     const set = { updatedAt: new Date() };
+    if (email) set.ownerEmail = email;
+    const sources = configSources(patch.config);
+    if (sources.length) {
+        const stored = await collection.findOne({ _id: new ObjectId(id) });
+        const known = new Set(configSources(stored?.config).map(scopeSourceKey));
+        if (stored) await assertSourcesAllowed(stored, sources.filter((s) => !known.has(scopeSourceKey(s))), { email });
+    }
     if (patch.config) {
         for (const key of allowed) {
             if (key in patch.config) set[`config.${key}`] = patch.config[key];
@@ -746,18 +865,19 @@ async function setStatus(id, status, extra = {}) {
 }
 
 /**
- * Marks every connection for a shop domain as uninstalled (app/uninstalled webhook). Both tokens
- * are cleared (uninstall revokes them). The connection ROW is kept (status: 'uninstalled', hidden
- * from the portal list) so a later reinstall reuses it and preserves the partner's config.
+ * Marks a shop's connections made with one app ({@link appOf}) as uninstalled (app/uninstalled
+ * webhook of that app). The shop's connections through another app keep working. Both tokens are
+ * cleared (uninstall revokes them). The connection ROW is kept (status: 'uninstalled', hidden from
+ * the portal list) so a later reinstall reuses it and preserves the partner's config.
  * @returns {Promise<Array<ObjectId>>} ids of the affected connections (so the caller can drop
  *   their product maps).
  */
-async function markUninstalledByShop(shopDomain) {
+async function markUninstalledByApp(shopDomain, app) {
     const db = getDb();
     const collection = db.collection(COLLECTION_NAME);
-    const affected = await collection.find({ shopDomain }, { projection: { _id: 1 } }).toArray();
+    const affected = (await findRawByShopDomain(shopDomain)).filter((c) => appOf(c) === app);
     await collection.updateMany(
-        { shopDomain },
+        { _id: { $in: affected.map((c) => c._id) } },
         { $set: { status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date() } }
     );
     return affected.map((c) => c._id);
@@ -784,18 +904,18 @@ async function unlinkFeedFromConnections(feedId) {
 }
 
 /**
- * Hard-deletes EVERY connection row for a shop domain — the `shop/redact` GDPR webhook.
- * By the time Shopify sends it (48h after uninstall) the rows are already `uninstalled`
+ * Hard-deletes every connection row of a shop made with one app ({@link appOf}) — the `shop/redact`
+ * GDPR webhook of that app. By the time Shopify sends it (48h after uninstall) the rows are already `uninstalled`
  * with tokens cleared; this erases the residual record (domain, owner, config) entirely.
  * @returns {Promise<Array<ObjectId>>} ids of the deleted connections (so the caller can
  *   drop their product maps and sync history).
  */
-async function deleteByShopDomain(shopDomain) {
+async function deleteByApp(shopDomain, app) {
     const db = getDb();
     const collection = db.collection(COLLECTION_NAME);
-    const affected = await collection.find({ shopDomain }, { projection: { _id: 1 } }).toArray();
-    await collection.deleteMany({ shopDomain });
-    return affected.map((c) => c._id);
+    const affected = (await findRawByShopDomain(shopDomain)).filter((c) => appOf(c) === app).map((c) => c._id);
+    await collection.deleteMany({ _id: { $in: affected } });
+    return affected;
 }
 
 /**
@@ -857,6 +977,13 @@ module.exports = {
     createPendingConnection,
     claimPendingConnection,
     getPendingByClaim,
+    getShopOwnership,
+    assertShopAvailable,
+    SHARED_APP,
+    appOf,
+    findLinkedByShop,
+    isAppSharedWithOther,
+    takePendingConnection,
     findStalePending,
     getConnectionForUser,
     listConnectionsForUser,
@@ -869,9 +996,9 @@ module.exports = {
     updateTokens,
     updateLastSync,
     setStatus,
-    markUninstalledByShop,
+    markUninstalledByApp,
     unlinkFeedFromConnections,
-    deleteByShopDomain,
+    deleteByApp,
     deleteConnection,
     ensureIndexes
 };

@@ -90,7 +90,7 @@ GET /api/export/exports/:id/ai-status
 
 Returns the **latest** AI-categorization run for this export (from
 `ai_categorization_runs`), or `null` if it has never run. Poll this while a run is
-in progress.
+in progress. `feeds` holds the runs of the caller's own feeds, for staff those of every feed.
 
 ```json
 {

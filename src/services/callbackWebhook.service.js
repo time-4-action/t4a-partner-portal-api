@@ -1,9 +1,9 @@
-const axios = require('axios');
+const { publicRequest } = require('../utils/publicHttp');
 
 const CALLBACK_TIMEOUT_MS = 10000;
 
 /**
- * Fires a POST request to a callback URL with the given payload.
+ * Fires a POST request to a callback URL (a public address) with the given payload.
  * Silently logs on failure — never throws, so a failed callback never
  * crashes the main job.
  *
@@ -14,7 +14,10 @@ const fireCallback = async (url, payload) => {
     if (!url) return;
 
     try {
-        await axios.post(url, payload, {
+        await publicRequest({
+            method: 'post',
+            url,
+            data: payload,
             timeout: CALLBACK_TIMEOUT_MS,
             headers: { 'Content-Type': 'application/json' },
         });
