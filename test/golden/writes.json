@@ -12512,7 +12512,7 @@
     "POST /api/export/shopify/connection/claim": {
      "body": {
       "code": "NOT_FOUND",
-      "error": "No pending connection to claim for this store.",
+      "error": "This link was already used or has expired. Connect the store again.",
       "success": false
      },
      "status": 404

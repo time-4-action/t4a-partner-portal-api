@@ -57,6 +57,8 @@ test('copy and comparison', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' },
         await t.test('the copy brings every document over unchanged', async () => {
             await reset();
             await mongo.collection('someone_elses').insertOne({ a: 1 });
+            const [connection] = seeds.shopify_connections;
+            await mongo.collection('shopify_connections').updateOne({ _id: new ObjectId(connection._id) }, { $unset: { authMethod: '' } });
             const { code, output } = await run('copy.js');
             assert.equal(code, 0, output);
             assert.match(output, /do not belong to this service: someone_elses/);
@@ -67,6 +69,8 @@ test('copy and comparison', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' },
                 assert.equal(stored.length, docs.length);
                 assert.deepEqual(plain(await backend.dump(collection)), plain(stored), collection);
             }
+            // No method means the portal's own app; any other value would point to another one.
+            assert.equal('authMethod' in (await backend.dump('shopify_connections')).find((c) => c._id === connection._id), false);
             // Tokens are copied as they are, and neither they nor any other value is printed.
             const secrets = seeds.shopify_connections.map((c) => c.accessTokenEnc).filter(Boolean);
             assert.ok(secrets.length);

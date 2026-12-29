@@ -168,7 +168,7 @@ function calls(g) {
         ['connections', 'update', idOf('shopify_connections'), { 'config.priceFactor': null, 'config.titlePrefix': 'T', updatedAt: day(9) }],
         ['connections', 'addApiKey', idOf('shopify_connections'), key()], ['connections', 'updateApiKey', idOf('shopify_connections'), keyIdOf('shopify_connections'), { isActive: false, revokedAt: day(3) }],
         ['connections', 'claimPending', idOf('shopify_connections'), { status: 'active' }], ['connections', 'mergePending', idOf('shopify_connections'), '6c0000000000000000000009', { status: 'active' }],
-        ['connections', 'markUninstalled', 'two.example.com'], ['connections', 'removeByShop', 'three.example.com'], ['connections', 'remove', idOf('shopify_connections')], ['connections', 'removePending', idOf('shopify_connections')],
+        ['connections', 'takePending', idOf('shopify_connections'), pick(['h1', 'n'])], ['connections', 'remove', idOf('shopify_connections')],
         ['productMap', 'upsertMany', cid, distinct(rows(), 'sku')], ['productMap', 'updateMany', cid, distinct(rows(), 'sku').map(({ sku }) => ({ sku, fields: { state: 'error', lastPushedAt: day(4) } }))],
         ['productMap', 'updateBySkus', cid, some([...TEXT, 12]), { state: 'x' }], ['productMap', 'updateByParents', cid, some([...TEXT, 12]), 'synced', { recreate: true }],
         ['productMap', 'removeBySkus', cid, some([...TEXT, 12])], ['syncJobs', 'failRunning', 'gone', pick([undefined, cid])], ['syncJobs', 'update', idOf('shopify_sync_jobs'), { status: 'done', error: null }],

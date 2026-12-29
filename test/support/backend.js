@@ -32,6 +32,7 @@ function onPostgres() {
             await db.migrate();
         },
         seed: (collection, docs) => tableOf(collection).insertMany(docs),
+        update: (collection, id, fields) => tableOf(collection).updateById(id, fields),
         dump: (collection) => tableOf(collection).find(),
         clear: () => db.sql`TRUNCATE ${db.sql(COLLECTIONS.map((c) => tableOf(c).name))}`,
         async stop() {
@@ -66,6 +67,7 @@ function onMongo() {
         async seed(collection, docs) {
             if (docs.length) await database.collection(collection).insertMany(docs.map(toMongo));
         },
+        update: (collection, _id, fields) => database.collection(collection).updateOne({ _id }, { $set: fields }),
         dump: (collection) => database.collection(collection).find({}).sort({ $natural: 1 }).toArray(),
         async clear() { for (const c of COLLECTIONS) await database.collection(c).deleteMany({}); },
         async stop() {

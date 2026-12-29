@@ -30,7 +30,7 @@ const tasks = {
             token: (ownerSub) => service.upsertCustomAppConnection({ shopDomain, ownerSub, accessToken: `token-${ownerSub}` }),
             oauth: (ownerSub) => service.upsertConnection({ shopDomain, ownerSub, accessToken: `token-${ownerSub}` }),
             ownApp: (ownerSub) => service.upsertCustomOAuthConnection({ shopDomain, ownerSub, accessToken: `token-${ownerSub}`, appClientId: 'a', appClientSecret: 's' }),
-            drop: async () => { await service.deletePending(pending._id); throw Object.assign(new Error(), { code: 'dropped' }); }
+            drop: async () => { await service.takePendingConnection(pending); throw Object.assign(new Error(), { code: 'dropped' }); }
         };
         return Promise.all(shuffled(ways).map((way, i) => {
             const ownerSub = one ?? `${name}-${i}`;

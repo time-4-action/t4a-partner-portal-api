@@ -6,7 +6,6 @@ const { collection, oid } = require('./database');
 
 const col = () => collection('shopify_connections');
 const matched = (res) => res.matchedCount > 0;
-const ids = (docs) => docs.map((d) => d._id);
 
 const findById = (id) => col().findOne({ _id: oid(id) });
 const findPending = (shopDomain, claimTokenHash) => col().findOne({ shopDomain, status: 'pending', claimTokenHash });
@@ -56,37 +55,30 @@ const claimPending = (id, fields) => col().findOneAndUpdate(
 
 /** Moves the unclaimed row's access to a row the owner already has. */
 async function mergePending(pendingId, ownedId, fields) {
-    await col().updateOne({ _id: oid(ownedId) }, { $set: fields });
-    await col().deleteOne({ _id: oid(pendingId) });
-    return findById(ownedId);
+    if (!await col().findOneAndDelete({ _id: oid(pendingId), status: 'pending' })) return null;
+    return update(ownedId, fields);
 }
 
-/** Reads the shop's rows and lets `run` change them. */
-const withShop = async (shopDomain, run) => run(await listByShop(shopDomain), { insert, update, claimPending, mergePending });
-
-/** @returns {Promise<Array>} ids of the shop's rows */
-async function markUninstalled(shopDomain) {
-    const affected = await col().find({ shopDomain }, { projection: { _id: 1 } }).toArray();
-    await col().updateMany({ shopDomain }, { $set: { status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date() } });
-    return ids(affected);
+async function markUninstalled(rowIds) {
+    await col().updateMany({ _id: { $in: rowIds } }, { $set: { status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date() } });
+    return rowIds;
 }
 
-/** @returns {Promise<Array>} ids of the deleted rows */
-async function removeByShop(shopDomain) {
-    const affected = await col().find({ shopDomain }, { projection: { _id: 1 } }).toArray();
-    await col().deleteMany({ shopDomain });
-    return ids(affected);
+async function removeMany(rowIds) {
+    await col().deleteMany({ _id: { $in: rowIds } });
+    return rowIds;
 }
+
+/** Reads the shop's rows and lets `run` change them. MongoDB does not keep others out meanwhile. */
+const withShop = async (shopDomain, run) => run(await listByShop(shopDomain), { insert, update, claimPending, mergePending, markUninstalled, removeMany });
 
 async function remove(id) {
     const res = await col().deleteOne({ _id: oid(id) });
     return res.deletedCount > 0;
 }
 
-async function removePending(id) {
-    const res = await col().deleteOne({ _id: oid(id), status: 'pending' });
-    return res.deletedCount > 0;
-}
+/** Removes an unclaimed row, unless it was claimed or replaced meanwhile. */
+const takePending = (id, claimTokenHash) => col().findOneAndDelete({ _id: oid(id), status: 'pending', claimTokenHash });
 
 /** Takes the feed out of every store's sources. @returns {Promise<number>} changes made */
 async function unlinkFeed(feedId) {
@@ -123,6 +115,6 @@ const summariseByOwner = (subs) => col().aggregate([
 
 module.exports = {
     findById, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop, listByOwner,
-    listSyncable, listSyncableByFeed, insert, update, savePending, withShop, markUninstalled, removeByShop, remove, removePending,
+    listSyncable, listSyncableByFeed, insert, update, savePending, withShop, takePending, remove,
     unlinkFeed, addApiKey, updateApiKey, findByActiveKeyHash, summariseByOwner
 };

@@ -78,27 +78,30 @@ const withShop = (shopDomain, run) => onSeveral(async (tx) => {
         },
         /** Moves the unclaimed row's access to a row the owner already has. */
         async mergePending(pendingId, ownedId, fields) {
-            const owned = await table.updateById(ownedId, fields, db);
-            await table.remove(own(pendingId), db);
-            return owned;
-        }
+            const taken = await table.remove(sql`${own(pendingId)} AND status = 'pending'`, db);
+            return taken.length ? table.updateById(ownedId, fields, db) : null;
+        },
+        /** @returns {Promise<string[]>} the ids */
+        async markUninstalled(ids) {
+            const docs = await table.update(sql`id = ANY(${ids}::text[])`, { status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date() }, db);
+            return docs.map((d) => d._id);
+        },
+        /** @returns {Promise<string[]>} the ids */
+        removeMany: (ids) => table.remove(sql`id = ANY(${ids}::text[])`, db)
     });
 });
 
-/** @returns {Promise<string[]>} ids of the shop's rows */
-const markUninstalled = (shopDomain) => onSeveral(async (tx) => {
-    const docs = await table.update(sql`shop_domain = ${shopDomain}`, {
-        status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date()
-    }, { db: tx });
-    return docs.map((d) => d._id);
-});
-
-/** @returns {Promise<string[]>} ids of the deleted rows */
-const removeByShop = (shopDomain) => onSeveral((tx) => table.remove(sql`shop_domain = ${shopDomain}`, { db: tx }));
-
 const remove = async (id) => (await table.remove(own(id))).length > 0;
-/** Leaves the row alone when it has been claimed meanwhile. */
-const removePending = (id) => onSeveral(async (tx) => (await table.remove(sql`${own(id)} AND status = 'pending'`, { db: tx })).length > 0);
+
+/**
+ * Removes an unclaimed row, unless it was claimed or replaced by a newer install meanwhile.
+ * @returns {Promise<Object|null>} the removed row
+ */
+const takePending = (id, claimTokenHash) => onSeveral(async (tx) => {
+    const [row] = await tx`
+        DELETE FROM shopify_connections WHERE ${own(id)} AND status = 'pending' AND doc -> 'claimTokenHash' = ${json(claimTokenHash)} RETURNING id, doc`;
+    return row ? { _id: row.id, ...table.read(row.doc) } : null;
+});
 
 /** Takes the feed out of every store's sources. @returns {Promise<number>} changes made */
 const unlinkFeed = (feedId) => onSeveral(async (tx) => {
@@ -124,5 +127,5 @@ const summariseByOwner = (subs) => retryRead(() => sql`
 module.exports = {
     findById: table.findById, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop,
     listByOwner, listSyncable, listSyncableByFeed, insert: table.insert, update: table.updateById, savePending, withShop,
-    markUninstalled, removeByShop, remove, removePending, unlinkFeed, ...apiKeysOf(table), summariseByOwner
+    takePending, remove, unlinkFeed, ...apiKeysOf(table), summariseByOwner
 };

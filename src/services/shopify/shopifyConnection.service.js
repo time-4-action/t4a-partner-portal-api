@@ -16,6 +16,9 @@ const {
  * sync engine via {@link getConnectionWithToken}.
  */
 
+/** {@link appOf} of the portal's own Shopify app. */
+const SHARED_APP = 'shared';
+
 const DEFAULT_SCOPES = (process.env.SHOPIFY_SCOPES ||
     'read_products,write_products,read_inventory,write_inventory,read_locations,read_publications,write_publications')
     .split(',')
@@ -394,6 +397,11 @@ async function createPendingConnection({ shopDomain, accessToken, refreshToken, 
     return toPublic(await connections.savePending(shopDomain, setFields, { config: { ...DEFAULT_CONFIG }, shopifyLocationId: null, installedAt: now, lastSyncAt: null, lastSyncStatus: null }));
 }
 
+const claimGone = () => Object.assign(
+    new Error('This link was already used or has expired. Connect the store again.'),
+    { code: 'NOT_FOUND' }
+);
+
 /**
  * Binds a pending connection to a signed-in (approved) portal user, making it active. Authorized
  * by the one-time claim token (its hash). Refused when another account started the install
@@ -410,15 +418,16 @@ async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ow
         const pending = rows.find((r) => r.status === 'pending' && r.claimTokenHash === claimTokenHash);
         if (!pending) {
             if (existingOwned?.status === 'active') return toPublic(existingOwned);
-            throw Object.assign(new Error('No pending connection to claim for this store.'), { code: 'NOT_FOUND' });
+            assertAvailableIn(rows, ownerSub);
+            throw claimGone();
         }
         if (pending.startedBy && pending.startedBy !== ownerSub) {
             throw Object.assign(new Error('This connection was started from another portal account. Connect the store from your own account.'), { code: 'FORBIDDEN' });
         }
         assertAvailableIn(rows, ownerSub);
 
-        if (existingOwned) {
-            return toPublic(await shop.mergePending(pending._id, existingOwned._id, {
+        const claimed = existingOwned
+            ? await shop.mergePending(pending._id, existingOwned._id, {
                 accessTokenEnc: pending.accessTokenEnc,
                 refreshTokenEnc: pending.refreshTokenEnc,
                 tokenExpiresAt: pending.tokenExpiresAt,
@@ -435,21 +444,45 @@ async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ow
                 ownerEmail: ownerEmail || existingOwned.ownerEmail || null,
                 status: 'active',
                 updatedAt: now
-            }));
-        }
-        return toPublic(await shop.claimPending(pending._id, { ownerSub, ownerEmail: ownerEmail || null, status: 'active', updatedAt: now }));
+            })
+            : await shop.claimPending(pending._id, { ownerSub, ownerEmail: ownerEmail || null, status: 'active', updatedAt: now });
+        if (!claimed) throw claimGone();
+        return toPublic(claimed);
     });
 }
 
 /**
- * True when the app a pending connection belongs to is in use by a linked connection of the same
- * shop, also one waiting for a reconnect (`error`). Such a pending row is only dropped: uninstalling
- * the app would cut off the linked store.
+ * Which Shopify app a connection was made with: `shared` for the portal's own app, `own:<client id>`
+ * for a bring-your-own app, null for a pasted token (its app is the merchant's and unknown to us).
+ * A row without `authMethod` is `shared`: every other kind has stored it since it exists.
  */
-async function isAppInUse(pending) {
-    const app = (c) => (c.authMethod === 'custom_oauth' ? c.appClientId : (c.authMethod || 'oauth'));
-    return (await findRawByShopDomain(pending.shopDomain))
-        .some((r) => r.ownerSub && ['active', 'error'].includes(r.status) && app(r) === app(pending));
+function appOf(conn) {
+    if (conn.authMethod === 'custom_app') return null;
+    if (conn.authMethod === 'custom_oauth' && conn.appClientId !== process.env.SHOPIFY_API_KEY) return `own:${conn.appClientId}`;
+    return SHARED_APP;
+}
+
+const idsOf = (rows, app) => rows.filter((r) => appOf(r) === app).map((r) => r._id);
+
+/** Raw connections of a shop that are linked to an account now, also ones waiting for a reconnect. */
+async function findLinkedByShop(shopDomain) {
+    return (await findRawByShopDomain(shopDomain)).filter((r) => r.ownerSub && ['active', 'error'].includes(r.status));
+}
+
+/** True when another linked connection of the shop uses the same app, so uninstalling it would cut that off. */
+async function isAppSharedWithOther(conn) {
+    const app = appOf(conn);
+    return (await findLinkedByShop(conn.shopDomain)).some((r) => r._id.toString() !== conn._id.toString() && appOf(r) === app);
+}
+
+/**
+ * Removes a pending connection, unless it was claimed or replaced by a newer install in the
+ * meantime. Finding and removing are one step, so either the claim gets the row or the caller does.
+ * @param {Object} pending - raw pending row, as read before
+ * @returns {Promise<Object|null>} the removed raw row (INCLUDING tokens), or null
+ */
+async function takePendingConnection(pending) {
+    return connections.takePending(pending._id, pending.claimTokenHash);
 }
 
 /**
@@ -701,14 +734,15 @@ async function setStatus(id, status, extra = {}) {
 }
 
 /**
- * Marks every connection for a shop domain as uninstalled (app/uninstalled webhook). Both tokens
- * are cleared (uninstall revokes them). The connection ROW is kept (status: 'uninstalled', hidden
- * from the portal list) so a later reinstall reuses it and preserves the partner's config.
+ * Marks a shop's connections made with one app ({@link appOf}) as uninstalled (app/uninstalled
+ * webhook of that app). The shop's connections through another app keep working. Both tokens are
+ * cleared (uninstall revokes them). The connection ROW is kept (status: 'uninstalled', hidden from
+ * the portal list) so a later reinstall reuses it and preserves the partner's config.
  * @returns {Promise<Array<string>>} ids of the affected connections (so the caller can drop
  *   their product maps).
  */
-async function markUninstalledByShop(shopDomain) {
-    return connections.markUninstalled(shopDomain);
+async function markUninstalledByApp(shopDomain, app) {
+    return connections.withShop(shopDomain, (rows, shop) => shop.markUninstalled(idsOf(rows, app)));
 }
 
 /**
@@ -721,19 +755,14 @@ async function unlinkFeedFromConnections(feedId) {
 }
 
 /**
- * Hard-deletes EVERY connection row for a shop domain — the `shop/redact` GDPR webhook.
- * By the time Shopify sends it (48h after uninstall) the rows are already `uninstalled`
+ * Hard-deletes every connection row of a shop made with one app ({@link appOf}) — the `shop/redact`
+ * GDPR webhook of that app. By the time Shopify sends it (48h after uninstall) the rows are already `uninstalled`
  * with tokens cleared; this erases the residual record (domain, owner, config) entirely.
  * @returns {Promise<Array<string>>} ids of the deleted connections (so the caller can
  *   drop their product maps and sync history).
  */
-async function deleteByShopDomain(shopDomain) {
-    return connections.removeByShop(shopDomain);
-}
-
-/** Deletes a pending connection that was declined or abandoned; one that has been claimed meanwhile stays. */
-async function deletePending(id) {
-    return connections.removePending(id);
+async function deleteByApp(shopDomain, app) {
+    return connections.withShop(shopDomain, (rows, shop) => shop.removeMany(idsOf(rows, app)));
 }
 
 /**
@@ -767,7 +796,11 @@ module.exports = {
     getPendingByClaim,
     getShopOwnership,
     assertShopAvailable,
-    isAppInUse,
+    SHARED_APP,
+    appOf,
+    findLinkedByShop,
+    isAppSharedWithOther,
+    takePendingConnection,
     findStalePending,
     getConnectionForUser,
     listConnectionsForUser,
@@ -780,9 +813,8 @@ module.exports = {
     updateTokens,
     updateLastSync,
     setStatus,
-    markUninstalledByShop,
+    markUninstalledByApp,
     unlinkFeedFromConnections,
-    deleteByShopDomain,
-    deleteConnection,
-    deletePending
+    deleteByApp,
+    deleteConnection
 };

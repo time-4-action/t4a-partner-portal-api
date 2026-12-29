@@ -26,6 +26,23 @@ function reauth(message) {
     return Object.assign(new Error(message), { code: 'REAUTH_REQUIRED' });
 }
 
+/** The app credentials a connection refreshes with: its own app's, or undefined for the shared ones. */
+function appCredentials(conn) {
+    return conn.authMethod === 'custom_oauth' && conn.appClientId && conn.appClientSecretEnc
+        ? { clientId: conn.appClientId, clientSecret: decryptToken(conn.appClientSecretEnc) }
+        : undefined;
+}
+
+/**
+ * A valid token of a pending row that was just removed from the database, for its last call to
+ * Shopify. Nothing is stored.
+ * @param {Object} conn - the removed raw row
+ */
+async function getTokenOfRemoved(conn) {
+    if (new Date(conn.tokenExpiresAt).getTime() - Date.now() > REFRESH_SKEW_MS) return decryptToken(conn.accessTokenEnc);
+    return (await shopifyApi.refreshAccessToken(conn.shopDomain, decryptToken(conn.refreshTokenEnc), appCredentials(conn))).access_token;
+}
+
 async function resolveToken(connectionId) {
     const conn = await connectionService.getConnectionWithToken(connectionId);
     if (!conn) throw Object.assign(new Error('Connection not found'), { code: 'NOT_FOUND' });
@@ -53,9 +70,7 @@ async function resolveToken(connectionId) {
 
     // Near/past expiry — refresh, persist, and return the new access token. A custom_oauth
     // (bring-your-own-app) connection must refresh with ITS OWN app credentials, not the shared ones.
-    const creds = conn.authMethod === 'custom_oauth' && conn.appClientId && conn.appClientSecretEnc
-        ? { clientId: conn.appClientId, clientSecret: decryptToken(conn.appClientSecretEnc) }
-        : undefined;
+    const creds = appCredentials(conn);
     let resp;
     try {
         resp = await shopifyApi.refreshAccessToken(conn.shopDomain, decryptToken(conn.refreshTokenEnc), creds);
@@ -94,4 +109,4 @@ function getValidAccessToken(connectionId) {
     return run;
 }
 
-module.exports = { getValidAccessToken };
+module.exports = { getValidAccessToken, getTokenOfRemoved };

@@ -124,7 +124,7 @@ test('of many accounts claiming a store at once exactly one gets it', { timeout:
     await takeShop({ ways: Array(6).fill('claim') }, [PENDING, uninstalled('p0-0')], (answers, rows) => {
         const won = answers.filter((a) => a.ok);
         assert.equal(won.length, 1);
-        assert.deepEqual([...new Set(answers.filter((a) => !a.ok).map((a) => a.code))], ['NOT_FOUND']);
+        assert.deepEqual([...new Set(answers.filter((a) => !a.ok).map((a) => a.code))], ['STORE_IN_USE']);
         const [active, ...more] = rows.filter((r) => r.status === 'active');
         assert.equal(more.length, 0);
         assert.deepEqual([active.ownerSub, active.authMethod, active.appClientId, active.appClientSecretEnc, active.accessTokenEnc], [won[0].ownerSub, 'custom_oauth', 'app', 'enc-secret', 'enc-token']);
@@ -153,4 +153,23 @@ test('a claim and a decline at once never remove a store that somebody was given
         const won = answers.filter((a) => a.ok);
         assert.deepEqual(rows.map((r) => [r.ownerSub, r.status]), won.map((a) => [a.ownerSub, 'active']));
     });
+});
+
+test('a claim that fails halfway keeps the unclaimed store and its access', async () => {
+    const { claimPendingConnection } = require('../../src/services/shopify/shopifyConnection.service');
+    const claim = (ownerSub) => claimPendingConnection({ shopDomain: SHOP, claimTokenHash: 'h', ownerSub });
+    for (const docs of [[PENDING], [PENDING, uninstalled('ana')]]) {
+        await backend.clear();
+        await backend.seed('shopify_connections', docs);
+        const before = await repositories.connections.listByShop(SHOP);
+        await sql`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$`;
+        await sql`CREATE TRIGGER refuse BEFORE UPDATE ON shopify_connections FOR EACH ROW EXECUTE FUNCTION refuse()`;
+        try {
+            await assert.rejects(claim('ana'), /refused by the test/);
+        } finally {
+            await sql`DROP FUNCTION refuse CASCADE`;
+        }
+        assert.deepEqual(await repositories.connections.listByShop(SHOP), before);
+        assert.equal((await claim('ana')).status, 'active');
+    }
 });

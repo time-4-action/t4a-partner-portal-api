@@ -97,10 +97,11 @@ its claim token. A store that was connected before keeps its settings.
 - `POST /connection/claim` — body `{ shop, claimToken }`. Binds the pending
   install and activates it (idempotent). `200 → { success, connection }`.
   `403 FORBIDDEN` when another account started it, `409 STORE_IN_USE` when the store is
-  active under another account.
+  active under another account, `404 NOT_FOUND` when the link was already used or has
+  expired.
 - `POST /connection/decline` — body `{ shop, claimToken }`. Self-uninstalls the
-  app from Shopify, unless a connected store uses it, and deletes the pending row
-  (idempotent).
+  app from Shopify, unless the store is linked in any way, and deletes the pending row
+  (idempotent). A row that was claimed in the meantime is left alone.
   `200 → { success: true }`.
 
 Both take the one-time `claimToken` from the welcome URL; missing fields → `400 BAD_REQUEST`.
@@ -180,7 +181,8 @@ groups. `?limit=` (default 20, clamped 1–100).
 ### `DELETE /connection/:id`
 Uninstalls the app from Shopify (skipped for `custom_app`) and deletes the
 record, product map, and sync history. `200 → { success, message: "Disconnected" }`.
-A self-uninstall failure is swallowed (local records are still removed).
+A self-uninstall failure is swallowed (local records are still removed). The app stays
+installed when another account is linked to the store through the same app.
 
 ---
 
@@ -190,6 +192,9 @@ A self-uninstall failure is swallowed (local records are still removed).
 Single receiver for all Shopify topics, dispatched by `X-Shopify-Topic` and
 verified via `X-Shopify-Hmac-Sha256` over the **raw** request body (shared app
 secret, with per-connection app-secret fallback for `custom_oauth`).
+
+`app/uninstalled` and `shop/redact` touch only the shop's connections made with the app
+that signed the webhook. A connection without `authMethod` was made with the shared app.
 
 Handled topics: `app/uninstalled`, `shop/redact`, `customers/redact`,
 `customers/data_request` (GDPR). Always `200 → { "received": true }` on a valid

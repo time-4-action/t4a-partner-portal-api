@@ -1,10 +1,12 @@
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
+const axios = require('axios');
 const t = require('../support/app');
-const { store, sent, signed, api, partner, connection } = t;
+const { createHmac } = require('node:crypto');
+const { store, sent, during, signed, api, partner, connection } = t;
 
 const cleanup = require('../../src/services/shopify/pendingCleanup.service');
-const { decryptToken } = require('../../src/services/shopify/crypto.service');
+const { decryptToken, encryptToken, hashClaimToken } = require('../../src/services/shopify/crypto.service');
 
 before(t.start);
 beforeEach(t.reset);
@@ -138,7 +140,6 @@ for (const status of ['error', 'uninstalled']) {
 
 for (const status of ['active', 'error']) {
     test(`reconnect with the stored own app, from status ${status}`, async () => {
-        const { encryptToken } = require('../../src/services/shopify/crypto.service');
         const id = await store.seed('shopify_connections', connection('ana', SHOP, { status, authMethod: 'custom_oauth', appClientId: 'own-app', appClientSecretEnc: encryptToken('own-secret'), config: settings }));
         const back = await approve(await startCustom(ana, `connection/${id}/reconnect-custom`), { custom: 'own-secret' });
         assert.equal(back.pathname, PRERELEASE);
@@ -235,5 +236,156 @@ for (const status of ['active', 'error']) {
         await cleanup.runSweep();
         assert.deepEqual(ops('uninstall'), []);
         assert.deepEqual((await stores()).map((r) => [r.ownerSub, r.status]), [['ana', status]]);
+    });
+}
+
+// ─── More than one app in the same shop ─────────────────────────────────────
+
+const OWN_APP = { authMethod: 'custom_oauth', appClientId: 'own-app', appClientSecretEnc: encryptToken('own-secret') };
+const PASTED = { authMethod: 'custom_app', refreshTokenEnc: null, tokenExpiresAt: null };
+const EXPIRED = { tokenExpiresAt: new Date(Date.now() - 1000) };
+const waiting = (shop, token, extra = {}) => connection(null, shop, { status: 'pending', claimTokenHash: hashClaimToken(token), ...old, ...extra });
+const claimWith = (as, shop, claimToken) => api('POST', '/export/shopify/connection/claim', { as, body: { shop, claimToken } });
+
+/** A webhook of the app that has `secret`, as Shopify sends it. */
+function webhook(topic, secret = process.env.SHOPIFY_API_SECRET) {
+    const body = { shop: SHOP };
+    return api('POST', '/export/shopify/webhooks', {
+        body,
+        headers: { 'x-shopify-topic': topic, 'x-shopify-shop-domain': SHOP, 'x-shopify-hmac-sha256': createHmac('sha256', secret).update(JSON.stringify(body)).digest('base64') }
+    });
+}
+const state = async () => (await stores()).map((r) => [r.ownerSub, r.status, Boolean(r.accessTokenEnc)]).sort();
+
+test('a portal connect left open, then the store linked with a pasted token: the store stays linked', async () => {
+    for (const end of ['sweep', 'decline']) {
+        await t.reset();
+        const back = await approve(await startInPortal(ana));
+        assert.equal((await api('POST', '/export/shopify/connect-custom', { as: ana, body: { shop: SHOP, accessToken: 'shpat_x' } })).status, 200);
+        if (end === 'decline') await decline(ana, back);
+        else {
+            await store.age('shopify_connections', { status: 'pending' }, old);
+            await cleanup.runSweep();
+        }
+        assert.deepEqual(ops('uninstall'), [], end);
+        assert.deepEqual(await state(), [['ana', 'active', true]], end);
+    }
+});
+
+test('a portal connect left open, then the store linked with an own app: the store stays linked', async () => {
+    await store.seed('shopify_connections', waiting(SHOP, 'x'), connection('ana', SHOP, OWN_APP));
+    await cleanup.runSweep();
+    assert.deepEqual(ops('uninstall'), []);
+    assert.deepEqual(await state(), [['ana', 'active', true]]);
+});
+
+test('an uninstall ends the connections of that app only', async () => {
+    const { authMethod, ...noMethod } = connection('dan', SHOP);
+    const rows = [connection('ana', SHOP, PASTED), connection('ben', SHOP, OWN_APP), connection('cara', SHOP), noMethod,
+        connection('eva', SHOP, { ...OWN_APP, appClientId: 'other-app', appClientSecretEnc: encryptToken('other-secret') })];
+    const live = async () => (await stores({ status: 'active' })).map((r) => r.ownerSub).sort();
+
+    await store.seed('shopify_connections', ...rows);
+    assert.equal((await webhook('app/uninstalled')).status, 200);
+    assert.deepEqual(await live(), ['ana', 'ben', 'eva'], 'the shared app, with a row that names no app');
+    assert.ok((await stores({ status: 'uninstalled' })).every((r) => !r.accessTokenEnc));
+
+    await t.reset();
+    await store.seed('shopify_connections', ...rows);
+    assert.equal((await webhook('app/uninstalled', 'own-secret')).status, 200);
+    assert.deepEqual(await live(), ['ana', 'cara', 'dan', 'eva'], 'an own app');
+    assert.equal((await webhook('app/uninstalled', 'unknown-secret')).status, 401);
+});
+
+test('the erase request of an app leaves the connections of another app', async () => {
+    await store.seed('shopify_connections', connection('ana', SHOP, PASTED), connection('ben', SHOP, { status: 'uninstalled' }));
+    assert.equal((await webhook('shop/redact')).status, 200);
+    assert.deepEqual(await state(), [['ana', 'active', true]]);
+});
+
+test('disconnecting one of two connections keeps the app while the other one uses it', async () => {
+    const id = await store.seed('shopify_connections', connection('ben', SHOP), connection('ana', SHOP));
+    assert.equal((await api('DELETE', `/export/shopify/connection/${id}`, { as: ben })).status, 200);
+    assert.deepEqual(ops('uninstall'), []);
+    assert.deepEqual(await state(), [['ana', 'active', true]]);
+
+    const last = (await stores())[0]._id.toString();
+    assert.equal((await api('DELETE', `/export/shopify/connection/${last}`, { as: ana })).status, 200);
+    assert.equal(ops('uninstall').length, 1, 'the last one removes the app');
+});
+
+test('disconnecting a store linked through another app removes that app', async () => {
+    const id = await store.seed('shopify_connections', connection('ben', SHOP, OWN_APP), connection('ana', SHOP));
+    assert.equal((await api('DELETE', `/export/shopify/connection/${id}`, { as: ben })).status, 200);
+    assert.equal(ops('uninstall').length, 1);
+    assert.deepEqual(await state(), [['ana', 'active', true]]);
+});
+
+test('a token that Shopify refuses ends its own connection only', async () => {
+    const id = await store.seed('shopify_connections', connection('ben', SHOP), connection('ana', SHOP, PASTED));
+    const post = axios.post;
+    axios.post = async () => ({ status: 401, headers: {}, data: {} });
+    try {
+        const res = await api('GET', `/export/shopify/connection/${id}/detail`, { as: ben });
+        assert.equal(res.body.uninstalled, true, res.text);
+    } finally {
+        axios.post = post;
+    }
+    assert.deepEqual(await state(), [['ana', 'active', true], ['ben', 'uninstalled', false]]);
+});
+
+// ─── A claim at the same moment ─────────────────────────────────────────────
+
+test('a store claimed while the clean-up is busy with another one stays linked', async () => {
+    const other = 'first-shop.myshopify.com';
+    await store.seed('shopify_connections', waiting(other, 'one'), waiting(SHOP, 'two'));
+    let claimed;
+    during.call = async (op, shop) => { if (op === 'uninstall' && shop === other) claimed = await claimWith(ana, SHOP, 'two'); };
+    await cleanup.runSweep();
+    assert.equal(claimed.status, 200);
+    assert.deepEqual(ops('uninstall').map((s) => s.shop), [other]);
+    assert.deepEqual(await state(), [['ana', 'active', true]]);
+});
+
+for (const end of ['sweep', 'decline']) {
+    test(`a claim while the ${end} waits for Shopify is refused, or keeps the store`, async () => {
+        for (const step of ['refresh', 'uninstall']) {
+            await t.reset();
+            await store.seed('shopify_connections', waiting(SHOP, 'x', EXPIRED));
+            let claimed;
+            during.call = async (op) => { if (op === step) claimed = await claimWith(ana, SHOP, 'x'); };
+            if (end === 'sweep') await cleanup.runSweep();
+            else await api('POST', '/export/shopify/connection/decline', { as: ben, body: { shop: SHOP, claimToken: 'x' } });
+            const linked = (await stores({ status: 'active' })).length === 1;
+            assert.equal(claimed.status === 200, linked, step);
+            assert.equal(linked && ops('uninstall').length > 0, false, step);
+        }
+    });
+}
+
+test('an install started again while the clean-up runs is kept', async () => {
+    const other = 'first-shop.myshopify.com';
+    await store.seed('shopify_connections', waiting(other, 'one'), waiting(SHOP, 'two'));
+    let back;
+    during.call = async (op, shop) => { if (op === 'uninstall' && shop === other) back = await approve(await startInPortal(ana)); };
+    await cleanup.runSweep();
+    assert.equal((await claim(ana, back)).status, 200);
+    assert.deepEqual(ops('uninstall').map((s) => s.shop), [other]);
+});
+
+for (const [label, before] of [['new accounts', []], ['accounts that had the store before', ['ana', 'ben']], ['one of them had the store before', ['ben']]]) {
+    test(`two accounts claim the same link at once, one gets the store: ${label}`, async () => {
+        await store.seed('shopify_connections', waiting(SHOP, 'x', { createdAt: new Date() }), ...before.map((sub) => connection(sub, SHOP, { status: 'uninstalled' })));
+        const answers = await Promise.all([claimWith(ana, SHOP, 'x'), claimWith(ben, SHOP, 'x')]);
+        const [active, ...more] = await stores({ status: 'active' });
+        assert.equal(more.length, 0);
+        const winner = active.ownerSub === 'ana' ? 0 : 1;
+        assert.equal(answers[winner].status, 200);
+        const lost = answers[1 - winner];
+        assert.ok([404, 409].includes(lost.status), lost.text);
+        assert.match(lost.body.error, /already used or has expired|already connected to another/);
+
+        const late = await claimWith([ana, ben][1 - winner], SHOP, 'x');
+        assert.deepEqual([late.status, late.body.code], [409, 'STORE_IN_USE']);
     });
 }
