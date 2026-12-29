@@ -40,6 +40,29 @@ const PENDING_TTL_MS = 60 * 60 * 1000; // a pending install older than this was 
 
 let timer = null;
 
+/**
+ * Removes a pending connection and uninstalls its app from the shop. Does nothing when the row was
+ * claimed or replaced since it was read. The app stays when the shop is linked to an account in any
+ * way, also through another app. The row goes first: from then on it cannot be claimed any more, so
+ * no store is linked with a token that is about to end. The uninstall is best-effort, the token may
+ * already be invalid (manual uninstall).
+ * @param {Object} pending - raw pending row
+ * @returns {Promise<boolean>} true when the row was removed
+ */
+async function removePending(pending) {
+    const removed = await connectionService.takePendingConnection(pending);
+    if (!removed) return false;
+    try {
+        const token = await tokenService.getTokenOfRemoved(removed);
+        if (!(await connectionService.findLinkedByShop(removed.shopDomain)).length) {
+            await shopifyApi.uninstallApp(removed.shopDomain, token);
+        }
+    } catch (err) {
+        console.warn(`[shopify-cleanup] uninstall failed for ${removed.shopDomain} (continuing):`, err.code || err.message);
+    }
+    return true;
+}
+
 /** Uninstalls + deletes every pending connection older than the TTL. Best-effort per connection. */
 async function runSweep() {
     const cutoff = new Date(Date.now() - PENDING_TTL_MS);
@@ -57,20 +80,8 @@ async function runSweep() {
 
     let swept = 0;
     for (const conn of stale) {
-        // Best-effort self-uninstall so the app is removed from the merchant's admin too, unless the
-        // store is linked through the same app. The token may already be invalid (manual uninstall)
-        // — we still drop our row below either way.
         try {
-            if (!(await connectionService.isAppInUse(conn))) {
-                const token = await tokenService.getValidAccessToken(conn._id);
-                await shopifyApi.uninstallApp(conn.shopDomain, token);
-            }
-        } catch (err) {
-            console.warn(`[shopify-cleanup] uninstall failed for ${conn.shopDomain} (continuing):`, err.code || err.message);
-        }
-        try {
-            await connectionService.deleteConnection(conn._id.toString());
-            swept++;
+            if (await removePending(conn)) swept++;
         } catch (err) {
             console.error(`[shopify-cleanup] delete failed for ${conn.shopDomain}:`, err.message);
         }
@@ -97,4 +108,4 @@ function stop() {
     if (timer) { clearInterval(timer); timer = null; }
 }
 
-module.exports = { start, stop, runSweep, STATE_ID, SWEEP_INTERVAL_MS, PENDING_TTL_MS };
+module.exports = { start, stop, runSweep, removePending, STATE_ID, SWEEP_INTERVAL_MS, PENDING_TTL_MS };

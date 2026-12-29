@@ -144,6 +144,10 @@ function collectionOf(docs) {
             if (hit) applyUpdate(hit, change, q);
             return hit ? clone(hit) : null;
         },
+        async findOneAndDelete(q) {
+            const at = docs.findIndex((d) => matches(d, q));
+            return at >= 0 ? docs.splice(at, 1)[0] : null;
+        },
         async deleteOne(q) {
             const at = docs.findIndex((d) => matches(d, q));
             if (at >= 0) docs.splice(at, 1);
@@ -184,6 +188,8 @@ module.exports = {
         await mongo.getDb().collection(collection).insertMany(withIds);
         return withIds[0]._id.toString();
     },
+    /** Sets fields on the documents that match, for example an older date. */
+    age: (collection, query, fields) => mongo.getDb().collection(collection).updateMany(query, { $set: fields }),
     rows: (collection, query = {}) => mongo.getDb().collection(collection).find(query).toArray(),
     async clear() {
         if (!process.env.TEST_MONGO_URL) return memory.clear();

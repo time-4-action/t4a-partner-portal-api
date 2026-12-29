@@ -39,6 +39,8 @@ const sent = [];
 /** The SKUs every fake store carries. */
 const skus = new Set();
 let tokens = 0;
+/** What a test does while Shopify is answering: `(op, shop) => Promise`. Throw to answer with an error. */
+const during = { call: null };
 
 function graphql(shop, { query, variables: v }) {
     const [, kind, op] = /^\s*(query|mutation)\s+(\w+)/.exec(query);
@@ -66,14 +68,19 @@ axios.post = async (url, body) => {
     const [, shop, path] = /^https:\/\/([^/]+)\/admin\/(.+)$/.exec(url) || [];
     if (path === 'oauth/access_token') {
         const n = ++tokens;
-        sent.push({ shop, op: 'exchange', client: body.client_id });
+        const op = body.grant_type ? 'refresh' : 'exchange';
+        sent.push({ shop, op, client: body.client_id });
+        await during.call?.(op, shop);
         return { data: { access_token: `access-${n}`, refresh_token: `refresh-${n}`, expires_in: 3600, refresh_token_expires_in: 7776000, scope: 'read_products,write_products' } };
     }
+    if (path?.endsWith('graphql.json')) await during.call?.('graphql', shop);
     if (path?.endsWith('graphql.json')) return { status: 200, headers: {}, data: { data: graphql(shop, body) } };
     throw new Error(`Unexpected POST ${url}`);
 };
 axios.delete = async (url) => {
-    sent.push({ shop: new URL(url).hostname, op: 'uninstall' });
+    const shop = new URL(url).hostname;
+    sent.push({ shop, op: 'uninstall' });
+    await during.call?.('uninstall', shop);
     return { data: {} };
 };
 
@@ -118,7 +125,7 @@ const connection = (ownerSub, shopDomain, extra = {}) => ({
 });
 
 module.exports = {
-    store, sent, skus, signed, partner, staff, api, connection, LOCATION,
+    store, sent, skus, during, signed, partner, staff, api, connection, LOCATION,
     async start() {
         await store.start();
         const { app } = require('../../src/app');
@@ -127,6 +134,7 @@ module.exports = {
     async reset() {
         await store.clear();
         sent.length = 0;
+        during.call = null;
         skus.clear();
     },
     async stop() {
