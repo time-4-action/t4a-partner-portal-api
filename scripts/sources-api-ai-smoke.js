@@ -68,7 +68,7 @@ async function seed() {
         installedAt: new Date(), updatedAt: new Date()
     });
     await db.collection('external_products').insertOne({
-        feedId: 'point7', code: 'P7-AC', product_name: 'Point-7 AC-X 5.3',
+        feedId: 'point7', ownerSub: 'auth0|smoke', code: 'P7-AC', product_name: 'Point-7 AC-X 5.3',
         categories: ['Windsurf sails'], tags: ['wave', '2026'], detailed_description: '<p>Wave sail, <b>5.3 m²</b>, 4 battens.</p>',
         ai_categories: [{ exportId: 'x', categoryId: 'c1', categoryName: 'Windsurf / Sails' }]
     });

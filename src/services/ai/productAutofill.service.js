@@ -4,7 +4,6 @@ const { ObjectId } = require('mongodb');
 const { getDb } = require('../db/mongo.service');
 const { logAiUsage } = require('./analytics.service');
 const { SourcesApiError } = require('../shopify/sourcesApi.service');
-const ownSource = require('../external/ownSource.service');
 
 /**
  * AI autofill for a client's own catalogue model (`docs/sources-api-ai.md`): the Sources API's
@@ -137,15 +136,13 @@ async function supplierFacts(connection, shopifyProductIds) {
 
     // A feed product is looked up among this store's own feeds first, so two feeds that reuse a
     // code cannot lend each other their facts; the catalogue is the fallback.
-    const scopeFeeds = (connection.config && Array.isArray(connection.config.scopes) ? connection.config.scopes : [])
+    const feedIds = (connection.config && Array.isArray(connection.config.scopes) ? connection.config.scopes : [])
         .filter((s) => s && s.type === 'own_source' && s.feedId)
         .map((s) => s.feedId);
-    const ownFeeds = scopeFeeds.length && connection.ownerSub ? await ownSource.listSourcesForUser(connection.ownerSub) : [];
-    const feedIds = ownFeeds.map((f) => f.feedId).filter((id) => scopeFeeds.includes(id));
     const projection = { code: 1, product_name: 1, vendor: 1, categories: 1, tags: 1, detailed_description: 1, ai_categories: 1 };
     const [feedRows, catalogueRows] = await Promise.all([
         feedIds.length
-            ? db.collection('external_products').find({ feedId: { $in: feedIds }, code: { $in: codes } }, { projection }).toArray()
+            ? db.collection('external_products').find({ feedId: { $in: feedIds }, ownerSub: connection.ownerSub, code: { $in: codes } }, { projection }).toArray()
             : Promise.resolve([]),
         db.collection('products').find({ code: { $in: codes } }, { projection }).toArray()
     ]);
