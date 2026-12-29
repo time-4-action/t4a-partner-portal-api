@@ -1,8 +1,5 @@
-const { getDb } = require('./db/mongo.service');
-const { ObjectId } = require('mongodb');
-
-const COLLECTION_NAME = 'export_configs';
-const PRODUCTS_COLLECTION = 'products';
+const { exportConfigs, products: productRepository } = require('../repositories');
+const { isValidId } = require('../utils/ids');
 
 const stripHtml = (str) => (str || '').replace(/<[^>]*>/g, '');
 
@@ -318,17 +315,10 @@ const createExportConfig = async (data, ownerContext = {}) => {
         throw error;
     }
 
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-
     // Check for a duplicate name — scoped to THIS owner. Names only need to be unique per account;
     // two different partners may legitimately each have an export called "Shopify" (previously this
     // check was global and rejected the second account's name).
-    const existing = await collection.findOne({
-        name: data.name.trim(),
-        isActive: true,
-        'owner.sub': ownerContext.sub || null
-    });
+    const existing = await exportConfigs.findActiveByName(data.name.trim(), ownerContext.sub || null);
 
     if (existing) {
         const error = new Error('Export with this name already exists');
@@ -372,8 +362,7 @@ const createExportConfig = async (data, ownerContext = {}) => {
         updatedAt: now
     };
 
-    const result = await collection.insertOne(config);
-    return { ...config, _id: result.insertedId };
+    return exportConfigs.insert(config);
 };
 
 /**
@@ -383,44 +372,18 @@ const createExportConfig = async (data, ownerContext = {}) => {
  * @returns {Promise<Array>} Array of configurations
  */
 const getAllExportConfigs = async (options = {}, authContext = {}) => {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-
     const { sub, email } = authContext;
 
-    // Build ownership/access filter
-    const accessConditions = [
-        { 'owner.sub': null },          // legacy docs accessible to all export-role users
-        { 'owner.sub': { $exists: false } }  // docs without owner field
-    ];
+    const [sortField, sortOrder] = Object.entries(options.sort || { createdAt: -1 })[0];
 
-    if (sub) {
-        accessConditions.push({ 'owner.sub': sub });
-        accessConditions.push({ 'accessList.sub': sub });
-    }
-    if (email) {
-        accessConditions.push({ 'accessList.email': email });
-    }
-
-    const query = {
+    return exportConfigs.list({
         isActive: options.active !== false,
-        $or: accessConditions
-    };
-
-    if (options.preset) {
-        query.preset = options.preset;
-    }
-
-    const sort = options.sort || { createdAt: -1 };
-    const limit = parseInt(options.limit) || 50;
-
-    const configs = await collection
-        .find(query)
-        .sort(sort)
-        .limit(limit)
-        .toArray();
-
-    return configs;
+        preset: options.preset,
+        sub,
+        email,
+        sort: { field: sortField, descending: sortOrder < 0 },
+        limit: Math.abs(parseInt(options.limit) || 50)
+    });
 };
 
 /**
@@ -429,21 +392,13 @@ const getAllExportConfigs = async (options = {}, authContext = {}) => {
  * @returns {Promise<Object|null>} Configuration or null
  */
 const getExportConfigById = async (id) => {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         const error = new Error('Invalid ID format');
         error.code = 'INVALID_ID';
         throw error;
     }
 
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-
-    const config = await collection.findOne({
-        _id: new ObjectId(id),
-        isActive: true
-    });
-
-    return config;
+    return exportConfigs.findActiveById(id);
 };
 
 /**
@@ -453,7 +408,7 @@ const getExportConfigById = async (id) => {
  * @returns {Promise<Object>} Updated configuration
  */
 const updateExportConfig = async (id, data) => {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         const error = new Error('Invalid ID format');
         error.code = 'INVALID_ID';
         throw error;
@@ -467,11 +422,8 @@ const updateExportConfig = async (id, data) => {
         throw error;
     }
 
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-
     // Get existing config
-    const existing = await collection.findOne({ _id: new ObjectId(id) });
+    const existing = await exportConfigs.findById(id);
     if (!existing) {
         const error = new Error('Export configuration not found');
         error.code = 'NOT_FOUND';
@@ -481,12 +433,7 @@ const updateExportConfig = async (id, data) => {
     // Check for name conflict if name is being changed — scoped to the SAME owner, so a rename only
     // collides with the caller's own exports (not another account that happens to use that name).
     if (data.name && data.name !== existing.name) {
-        const nameConflict = await collection.findOne({
-            name: data.name.trim(),
-            isActive: true,
-            _id: { $ne: new ObjectId(id) },
-            'owner.sub': existing.owner?.sub ?? null
-        });
+        const nameConflict = await exportConfigs.findActiveByName(data.name.trim(), existing.owner?.sub ?? null, id);
         if (nameConflict) {
             const error = new Error('Export with this name already exists');
             error.code = 'DUPLICATE_NAME';
@@ -531,13 +478,7 @@ const updateExportConfig = async (id, data) => {
         updateData.option1Name = data.option1Name?.trim() || null;
     }
 
-    const result = await collection.findOneAndUpdate(
-        { _id: new ObjectId(id) },
-        { $set: updateData },
-        { returnDocument: 'after' }
-    );
-
-    return result;
+    return exportConfigs.update(id, updateData);
 };
 
 /**
@@ -547,33 +488,20 @@ const updateExportConfig = async (id, data) => {
  * @returns {Promise<boolean>} Success status
  */
 const deleteExportConfig = async (id, hard = false) => {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         const error = new Error('Invalid ID format');
         error.code = 'INVALID_ID';
         throw error;
     }
 
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
+    const found = hard
+        ? await exportConfigs.remove(id)
+        : await exportConfigs.update(id, { isActive: false, updatedAt: new Date() });
 
-    let result;
-    if (hard) {
-        result = await collection.deleteOne({ _id: new ObjectId(id) });
-        if (result.deletedCount === 0) {
-            const error = new Error('Export configuration not found');
-            error.code = 'NOT_FOUND';
-            throw error;
-        }
-    } else {
-        result = await collection.updateOne(
-            { _id: new ObjectId(id) },
-            { $set: { isActive: false, updatedAt: new Date() } }
-        );
-        if (result.matchedCount === 0) {
-            const error = new Error('Export configuration not found');
-            error.code = 'NOT_FOUND';
-            throw error;
-        }
+    if (!found) {
+        const error = new Error('Export configuration not found');
+        error.code = 'NOT_FOUND';
+        throw error;
     }
 
     return true;
@@ -588,40 +516,7 @@ const deleteExportConfig = async (id, hard = false) => {
  * keeps a representative `vat` and the latest `valid_from`, newest-first.
  * @returns {Promise<Array<{ name: string, vat: number, valid_from: string|Date|null }>>}
  */
-const getDistinctPricelists = async () => {
-    const db = getDb();
-    const rows = await db.collection(PRODUCTS_COLLECTION).aggregate([
-        { $match: { active: true } },
-        {
-            $project: {
-                pls: {
-                    $concatArrays: [
-                        { $ifNull: ['$pricelist', []] },
-                        {
-                            $reduce: {
-                                input: { $ifNull: ['$child_products', []] },
-                                initialValue: [],
-                                in: { $concatArrays: ['$$value', { $ifNull: ['$$this.pricelist', []] }] }
-                            }
-                        }
-                    ]
-                }
-            }
-        },
-        { $unwind: '$pls' },
-        { $match: { 'pls.name': { $ne: null } } },
-        {
-            $group: {
-                _id: '$pls.name',
-                vat: { $first: '$pls.vat' },
-                valid_from: { $max: '$pls.valid_from' }
-            }
-        },
-        { $project: { _id: 0, name: '$_id', vat: { $ifNull: ['$vat', 0] }, valid_from: 1 } },
-        { $sort: { valid_from: -1 } }
-    ]).toArray();
-    return rows;
-};
+const getDistinctPricelists = async () => productRepository.listPricelists();
 
 /**
  * Gets price from pricelist based on priority configuration
@@ -923,8 +818,7 @@ const generateCsvExport = async (id) => {
         throw error;
     }
 
-    const db = getDb();
-    const products = await db.collection(PRODUCTS_COLLECTION).find({ active: true }).toArray();
+    const products = await productRepository.listActive();
     const filteredProducts = applyFilters(products, config.filters, config.pricelistPriority);
 
     let csv;
@@ -1005,8 +899,7 @@ const generateJsonExport = async (id) => {
         throw error;
     }
 
-    const db = getDb();
-    const products = await db.collection(PRODUCTS_COLLECTION).find({ active: true }).toArray();
+    const products = await productRepository.listActive();
     const filteredProducts = applyFilters(products, config.filters, config.pricelistPriority);
 
     if (config.preset === 'inventory') {
@@ -1089,8 +982,7 @@ const generateXmlExport = async (id) => {
         throw error;
     }
 
-    const db = getDb();
-    const products = await db.collection(PRODUCTS_COLLECTION).find({ active: true }).toArray();
+    const products = await productRepository.listActive();
     const filteredProducts = applyFilters(products, config.filters, config.pricelistPriority);
 
     if (config.preset === 'inventory') {
@@ -1166,33 +1058,6 @@ ${productImages}
     return { xml, filename, config };
 };
 
-/**
- * Creates required MongoDB indexes and backfills existing documents with
- * owner/accessList/apiKeys fields for the migration period.
- * Safe to call multiple times (idempotent).
- */
-const ensureIndexesAndMigrate = async () => {
-    try {
-        const db = getDb();
-        const collection = db.collection(COLLECTION_NAME);
-
-        // Create indexes
-        await collection.createIndex({ 'owner.sub': 1 });
-        await collection.createIndex({ 'accessList.email': 1 });
-        await collection.createIndex({ 'apiKeys.keyHash': 1 }, { sparse: true });
-
-        // Backfill existing docs that lack owner/accessList/apiKeys fields
-        await collection.updateMany(
-            { owner: { $exists: false } },
-            { $set: { owner: { sub: null, email: null }, accessList: [], apiKeys: [] } }
-        );
-
-        console.log('[customExport] Indexes ensured and migration complete.');
-    } catch (error) {
-        console.error('[customExport] Index/migration error:', error.message);
-    }
-};
-
 module.exports = {
     createExportConfig,
     getAllExportConfigs,
@@ -1202,7 +1067,6 @@ module.exports = {
     generateCsvExport,
     generateJsonExport,
     generateXmlExport,
-    ensureIndexesAndMigrate,
     // Reused by the Shopify sync engine to apply the same published-only narrowing +
     // export-config filters, and to resolve a single price from pricelist[] later phases.
     applyFilters,

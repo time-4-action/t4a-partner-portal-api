@@ -1,6 +1,5 @@
 const crypto = require('crypto');
-const { ObjectId } = require('mongodb');
-const { getDb } = require('../db/mongo.service');
+const { ownSources, importRuns } = require('../../repositories');
 const { encryptToken } = require('../shopify/crypto.service');
 
 /**
@@ -9,8 +8,6 @@ const { encryptToken } = require('../shopify/crypto.service');
  * caller's Auth0 `sub`. The feed's auth token is stored encrypted (reusing the Shopify crypto
  * helper) and NEVER returned over the API — {@link toPublic} strips it.
  */
-
-const COLLECTION_NAME = 'own_sources';
 
 /** Per-feed business options — safe, reversible defaults (design §12: E2/E4). */
 const DEFAULT_OPTIONS = {
@@ -208,7 +205,6 @@ function sanitizeSchedule(input = {}) {
  * @returns {Promise<Object>} public-shaped feed
  */
 async function createSource({ ownerSub, ownerEmail, brand, url, authHeaderName, authToken, schedule, options, aiCategorization }) {
-    const db = getDb();
     const now = new Date();
     const sched = { ...DEFAULT_SCHEDULE, ...sanitizeSchedule(schedule) };
     const doc = {
@@ -236,21 +232,17 @@ async function createSource({ ownerSub, ownerEmail, brand, url, authHeaderName, 
         createdAt: now,
         updatedAt: now
     };
-    const res = await db.collection(COLLECTION_NAME).insertOne(doc);
-    return toPublic({ ...doc, _id: res.insertedId });
+    return toPublic(await ownSources.insert(doc));
 }
 
 /** Lists a user's feeds (public-shaped, secrets stripped), oldest-first. */
 async function listSourcesForUser(ownerSub) {
-    const db = getDb();
-    const docs = await db.collection(COLLECTION_NAME).find({ ownerSub }).sort({ createdAt: 1 }).toArray();
-    return docs.map(toPublic);
+    return (await ownSources.listByOwner(ownerSub)).map(toPublic);
 }
 
 /** Returns one feed by feedId (public-shaped), or null. */
 async function getSourceByFeedId(feedId) {
-    const db = getDb();
-    return toPublic(await db.collection(COLLECTION_NAME).findOne({ feedId }));
+    return toPublic(await ownSources.findByFeedId(feedId));
 }
 
 /**
@@ -263,27 +255,12 @@ async function getSourceByFeedId(feedId) {
  * @returns {Promise<string[]>} feedIds
  */
 async function listFeedIdsForAiExport(exportId) {
-    const db = getDb();
-    const docs = await db.collection(COLLECTION_NAME)
-        .find(
-            {
-                'aiCategorization.enabled': true,
-                // `exportIds` is the current shape; `exportId` is the original single-set one.
-                $or: [
-                    { 'aiCategorization.exportIds': exportId },
-                    { 'aiCategorization.exportId': exportId }
-                ]
-            },
-            { projection: { feedId: 1 } }
-        )
-        .toArray();
-    return docs.map((d) => d.feedId);
+    return ownSources.listFeedIdsForAiExport(exportId);
 }
 
 /** Returns the RAW feed doc (incl. encrypted token) by feedId — internal use only. */
 async function getRawByFeedId(feedId) {
-    const db = getDb();
-    return db.collection(COLLECTION_NAME).findOne({ feedId });
+    return ownSources.findByFeedId(feedId);
 }
 
 /**
@@ -292,8 +269,7 @@ async function getRawByFeedId(feedId) {
  * @returns {Promise<Object>} public-shaped feed, or throws NOT_FOUND.
  */
 async function updateSource(feedId, patch = {}) {
-    const db = getDb();
-    const existing = await db.collection(COLLECTION_NAME).findOne({ feedId });
+    const existing = await ownSources.findByFeedId(feedId);
     if (!existing) {
         const e = new Error('Feed not found'); e.code = 'NOT_FOUND'; throw e;
     }
@@ -322,10 +298,7 @@ async function updateSource(feedId, patch = {}) {
     }
 
     // Driver v6+: findOneAndUpdate returns the document itself (or null), no {value} wrapper.
-    const res = await db.collection(COLLECTION_NAME).findOneAndUpdate(
-        { feedId }, { $set: set }, { returnDocument: 'after' }
-    );
-    return res ? toPublic(res) : null;
+    return toPublic(await ownSources.update(feedId, set));
 }
 
 /** Builds a dotted `$set` patch for a nested object (`{a:1}` → `{'k.a':1}`). */
@@ -335,9 +308,7 @@ function prefix(key, obj) {
 
 /** Hard-deletes a feed registry row. The caller also drops its external_products. */
 async function deleteSource(feedId) {
-    const db = getDb();
-    const res = await db.collection(COLLECTION_NAME).deleteOne({ feedId });
-    return res.deletedCount > 0;
+    return ownSources.remove(feedId);
 }
 
 /**
@@ -347,8 +318,7 @@ async function deleteSource(feedId) {
  * @param {{ result:string, error?:Object|null, counts?:Object, touchFetch?:boolean, touchValidate?:boolean }} h
  */
 async function recordHealth(feedId, { result, error = null, counts, touchFetch = true, touchValidate = false }) {
-    const db = getDb();
-    const doc = await db.collection(COLLECTION_NAME).findOne({ feedId });
+    const doc = await ownSources.findByFeedId(feedId);
     if (!doc) return;
     const now = new Date();
     const set = {
@@ -370,7 +340,7 @@ async function recordHealth(feedId, { result, error = null, counts, touchFetch =
         const base = doc.nextRunAt ? Math.max(doc.nextRunAt.getTime(), now.getTime() - 60000) : now.getTime();
         set.nextRunAt = computeNextRunAt(doc.schedule, base);
     }
-    await db.collection(COLLECTION_NAME).updateOne({ feedId }, { $set: set });
+    await ownSources.update(feedId, set);
 }
 
 /**
@@ -379,23 +349,9 @@ async function recordHealth(feedId, { result, error = null, counts, touchFetch =
  * claimed doc, or null when nothing is due.
  */
 async function claimDueSource(nowMs, instanceId, lockMs) {
-    const db = getDb();
-    const now = new Date(nowMs);
-    const res = await db.collection(COLLECTION_NAME).findOneAndUpdate(
-        {
-            'schedule.enabled': true,
-            status: { $in: ['active', 'error'] },
-            nextRunAt: { $ne: null, $lte: now },
-            $or: [{ lockedUntil: null }, { lockedUntil: { $lte: now } }]
-        },
-        { $set: { lockedUntil: new Date(nowMs + lockMs), runningBy: instanceId } },
-        { sort: { nextRunAt: 1 }, returnDocument: 'after' }
-    );
-    // Driver v6+: the claimed doc itself, or null when nothing is due — no {value} wrapper.
-    return res;
+    return ownSources.claimDue(new Date(nowMs), new Date(nowMs + lockMs), instanceId);
 }
 
-const RUNS_COLLECTION = 'external_import_runs';
 
 /**
  * Appends an import-run record (the activity history, design §9.2 SourceActivity). Best-effort:
@@ -403,7 +359,7 @@ const RUNS_COLLECTION = 'external_import_runs';
  */
 async function recordRun(feedId, ownerSub, run) {
     try {
-        await getDb().collection(RUNS_COLLECTION).insertOne({
+        await importRuns.insert({
             feedId, ownerSub,
             trigger: run.trigger || 'manual',
             result: run.result,
@@ -419,35 +375,10 @@ async function recordRun(feedId, ownerSub, run) {
 
 /** Returns the most recent import runs for a feed, newest-first. */
 async function listRuns(feedId, limit = 20) {
-    return getDb().collection(RUNS_COLLECTION)
-        .find({ feedId }).sort({ finishedAt: -1 }).limit(limit).toArray();
-}
-
-/** Creates indexes for own_sources + external_products. Called once at startup. */
-async function ensureIndexes() {
-    try {
-        const db = getDb();
-        await db.collection(COLLECTION_NAME).createIndex({ ownerSub: 1, feedId: 1 }, { unique: true });
-        await db.collection(COLLECTION_NAME).createIndex({ feedId: 1 }, { unique: true });
-        await db.collection(COLLECTION_NAME).createIndex({ ownerSub: 1 });
-        await db.collection(COLLECTION_NAME).createIndex({ 'schedule.enabled': 1, nextRunAt: 1 });
-        // Backs the Categories page's "which feeds does this set cover" lookup (multikey).
-        await db.collection(COLLECTION_NAME).createIndex({ 'aiCategorization.exportIds': 1, 'aiCategorization.enabled': 1 });
-
-        await db.collection('external_products').createIndex({ feedId: 1, externalId: 1 }, { unique: true });
-        await db.collection('external_products').createIndex({ ownerSub: 1, feedId: 1 });
-        await db.collection('external_products').createIndex({ feedId: 1, 'child_products.code': 1 });
-        await db.collection('external_products').createIndex({ ownerSub: 1 });
-
-        await db.collection(RUNS_COLLECTION).createIndex({ feedId: 1, finishedAt: -1 });
-        console.log('[external] Own-source indexes ensured.');
-    } catch (error) {
-        console.error('[external] Index creation error:', error.message);
-    }
+    return importRuns.listByFeed(feedId, limit);
 }
 
 module.exports = {
-    COLLECTION_NAME,
     DEFAULT_OPTIONS,
     DEFAULT_SCHEDULE,
     DEFAULT_AI_CATEGORIZATION,
@@ -463,6 +394,5 @@ module.exports = {
     recordRun,
     listRuns,
     claimDueSource,
-    ensureIndexes,
     toPublic
 };

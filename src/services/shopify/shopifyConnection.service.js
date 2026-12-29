@@ -1,6 +1,6 @@
 const crypto = require('crypto');
-const { getDb } = require('../db/mongo.service');
-const { ObjectId } = require('mongodb');
+const { connections, appRegistrations } = require('../../repositories');
+const { isValidId } = require('../../utils/ids');
 const { encryptToken } = require('./crypto.service');
 const { normalizePriceFactor } = require('./priceFactor.util');
 const { normalizePriceRounding, DEFAULT_PRICE_ROUNDING } = require('./priceRounding.util');
@@ -10,17 +10,10 @@ const {
 } = require('./comparePrice.util');
 
 /**
- * Data-access layer for the `shopify_connections` collection — one document per
- * connected store (design §6). Access tokens are stored encrypted; this module
+ * The connected stores, one row per store (design §6). Access tokens are stored encrypted; this module
  * never returns the plaintext or the encrypted token to callers other than the
  * sync engine via {@link getConnectionWithToken}.
  */
-
-const COLLECTION_NAME = 'shopify_connections';
-// Short-lived pre-OAuth registrations for the "bring your own OAuth app" (custom_oauth) flow: the
-// portal user's app credentials are parked here between "Connect" (build install URL) and the OAuth
-// callback, keyed by an id carried in the signed `state`. TTL-swept an hour after creation.
-const REGISTRATION_COLLECTION = 'shopify_app_registrations';
 
 const DEFAULT_SCOPES = (process.env.SHOPIFY_SCOPES ||
     'read_products,write_products,read_inventory,write_inventory,read_locations,read_publications,write_publications')
@@ -111,10 +104,7 @@ async function ensureScopeIds(connection) {
     const scopes = connection?.config?.scopes;
     if (!Array.isArray(scopes) || scopes.every((s) => !s || s.id)) return connection;
     const stamped = scopes.map((s) => (s && !s.id ? { ...s, id: newScopeId(), enabled: s.enabled !== false } : s));
-    await getDb().collection(COLLECTION_NAME).updateOne(
-        { _id: new ObjectId(connection._id) },
-        { $set: { 'config.scopes': stamped, updatedAt: new Date() } }
-    );
+    await connections.update(connection._id, { 'config.scopes': stamped, updatedAt: new Date() });
     return { ...connection, config: { ...connection.config, scopes: stamped } };
 }
 
@@ -175,11 +165,9 @@ function expiryDate(seconds) {
  * @returns {Promise<Object>} the public-shaped connection
  */
 async function upsertConnection({ ownerSub, ownerEmail, shopDomain, accessToken, refreshToken, expiresIn, refreshTokenExpiresIn, scopes, shopInfo }) {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
 
-    const existing = await collection.findOne({ ownerSub, shopDomain });
+    const existing = await connections.findByOwnerAndShop(ownerSub, shopDomain);
 
     const setFields = {
         ownerSub,
@@ -202,7 +190,7 @@ async function upsertConnection({ ownerSub, ownerEmail, shopDomain, accessToken,
     };
 
     if (existing) {
-        await collection.updateOne({ _id: existing._id }, { $set: setFields });
+        await connections.update(existing._id, setFields);
         return toPublic({ ...existing, ...setFields });
     }
 
@@ -214,8 +202,7 @@ async function upsertConnection({ ownerSub, ownerEmail, shopDomain, accessToken,
         lastSyncAt: null,
         lastSyncStatus: null
     };
-    const result = await collection.insertOne(doc);
-    return toPublic({ ...doc, _id: result.insertedId });
+    return toPublic(await connections.insert(doc));
 }
 
 /**
@@ -229,11 +216,9 @@ async function upsertConnection({ ownerSub, ownerEmail, shopDomain, accessToken,
  * @returns {Promise<Object>} the public-shaped connection
  */
 async function upsertCustomAppConnection({ ownerSub, ownerEmail, shopDomain, accessToken, scopes, shopInfo }) {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
 
-    const existing = await collection.findOne({ ownerSub, shopDomain });
+    const existing = await connections.findByOwnerAndShop(ownerSub, shopDomain);
 
     const setFields = {
         ownerSub,
@@ -257,7 +242,7 @@ async function upsertCustomAppConnection({ ownerSub, ownerEmail, shopDomain, acc
     };
 
     if (existing) {
-        await collection.updateOne({ _id: existing._id }, { $set: setFields });
+        await connections.update(existing._id, setFields);
         return toPublic({ ...existing, ...setFields });
     }
 
@@ -269,8 +254,7 @@ async function upsertCustomAppConnection({ ownerSub, ownerEmail, shopDomain, acc
         lastSyncAt: null,
         lastSyncStatus: null
     };
-    const result = await collection.insertOne(doc);
-    return toPublic({ ...doc, _id: result.insertedId });
+    return toPublic(await connections.insert(doc));
 }
 
 /**
@@ -278,10 +262,9 @@ async function upsertCustomAppConnection({ ownerSub, ownerEmail, shopDomain, acc
  * "bring your own app" flow). Returns the inserted doc (incl. `_id`); the id is embedded in the
  * signed OAuth `state` so {@link getAppRegistration} can recover the client secret in the callback.
  * The client secret is encrypted at rest with the same key as tokens.
- * @returns {Promise<{ _id: ObjectId, ownerSub: string, ownerEmail: string|null, shopDomain: string, appClientId: string }>}
+ * @returns {Promise<{ _id: string, ownerSub: string, ownerEmail: string|null, shopDomain: string, appClientId: string }>}
  */
 async function createAppRegistration({ ownerSub, ownerEmail, shopDomain, appClientId, appClientSecret }) {
-    const db = getDb();
     const doc = {
         ownerSub,
         ownerEmail: ownerEmail || null,
@@ -290,20 +273,19 @@ async function createAppRegistration({ ownerSub, ownerEmail, shopDomain, appClie
         appClientSecretEnc: encryptToken(appClientSecret),
         createdAt: new Date()
     };
-    const result = await db.collection(REGISTRATION_COLLECTION).insertOne(doc);
-    return { ...doc, _id: result.insertedId };
+    return appRegistrations.insert(doc);
 }
 
 /** Returns a raw app-registration doc (INCLUDING the encrypted client secret) by id, or null. */
 async function getAppRegistration(id) {
-    if (!ObjectId.isValid(id)) return null;
-    return getDb().collection(REGISTRATION_COLLECTION).findOne({ _id: new ObjectId(id) });
+    if (!isValidId(id)) return null;
+    return appRegistrations.findById(id);
 }
 
 /** Deletes an app registration once its OAuth callback has completed (or on abandonment). */
 async function deleteAppRegistration(id) {
-    if (!ObjectId.isValid(id)) return;
-    await getDb().collection(REGISTRATION_COLLECTION).deleteOne({ _id: new ObjectId(id) });
+    if (!isValidId(id)) return;
+    await appRegistrations.remove(id);
 }
 
 /**
@@ -315,11 +297,9 @@ async function deleteAppRegistration(id) {
  * @returns {Promise<Object>} the public-shaped connection
  */
 async function upsertCustomOAuthConnection({ ownerSub, ownerEmail, shopDomain, accessToken, refreshToken, expiresIn, refreshTokenExpiresIn, scopes, shopInfo, appClientId, appClientSecret }) {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
 
-    const existing = await collection.findOne({ ownerSub, shopDomain });
+    const existing = await connections.findByOwnerAndShop(ownerSub, shopDomain);
 
     const setFields = {
         ownerSub,
@@ -340,7 +320,7 @@ async function upsertCustomOAuthConnection({ ownerSub, ownerEmail, shopDomain, a
     };
 
     if (existing) {
-        await collection.updateOne({ _id: existing._id }, { $set: setFields });
+        await connections.update(existing._id, setFields);
         return toPublic({ ...existing, ...setFields });
     }
 
@@ -352,8 +332,7 @@ async function upsertCustomOAuthConnection({ ownerSub, ownerEmail, shopDomain, a
         lastSyncAt: null,
         lastSyncStatus: null
     };
-    const result = await collection.insertOne(doc);
-    return toPublic({ ...doc, _id: result.insertedId });
+    return toPublic(await connections.insert(doc));
 }
 
 /**
@@ -363,7 +342,7 @@ async function upsertCustomOAuthConnection({ ownerSub, ownerEmail, shopDomain, a
  * @returns {Promise<Array<Object>>}
  */
 async function findRawByShopDomain(shopDomain) {
-    return getDb().collection(COLLECTION_NAME).find({ shopDomain }).toArray();
+    return connections.listByShop(shopDomain);
 }
 
 /**
@@ -376,8 +355,6 @@ async function findRawByShopDomain(shopDomain) {
  * @returns {Promise<Object>} the public-shaped pending connection
  */
 async function createPendingConnection({ shopDomain, accessToken, refreshToken, expiresIn, refreshTokenExpiresIn, scopes, shopInfo, claimTokenHash }) {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
     const setFields = {
         ownerSub: null,
@@ -395,12 +372,7 @@ async function createPendingConnection({ shopDomain, accessToken, refreshToken, 
         createdAt: now,
         updatedAt: now
     };
-    await collection.updateOne(
-        { ownerSub: null, shopDomain },
-        { $set: setFields, $setOnInsert: { config: { ...DEFAULT_CONFIG }, shopifyLocationId: null, installedAt: now, lastSyncAt: null, lastSyncStatus: null } },
-        { upsert: true }
-    );
-    return toPublic(await collection.findOne({ ownerSub: null, shopDomain }));
+    return toPublic(await connections.savePending(shopDomain, setFields, { config: { ...DEFAULT_CONFIG }, shopifyLocationId: null, installedAt: now, lastSyncAt: null, lastSyncStatus: null }));
 }
 
 /**
@@ -412,48 +384,37 @@ async function createPendingConnection({ shopDomain, accessToken, refreshToken, 
  * @returns {Promise<Object>} the public-shaped active connection
  */
 async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ownerEmail }) {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
     const now = new Date();
 
-    const pending = await collection.findOne({ shopDomain, status: 'pending', claimTokenHash });
+    const pending = await connections.findPending(shopDomain, claimTokenHash);
     if (!pending) {
-        const already = await collection.findOne({ ownerSub, shopDomain });
+        const already = await connections.findByOwnerAndShop(ownerSub, shopDomain);
         if (already && already.status === 'active') return toPublic(already);
         const error = new Error('No pending connection to claim for this store.');
         error.code = 'NOT_FOUND';
         throw error;
     }
 
-    const existingOwned = await collection.findOne({ ownerSub, shopDomain });
+    const existingOwned = await connections.findByOwnerAndShop(ownerSub, shopDomain);
     if (existingOwned) {
-        await collection.updateOne(
-            { _id: existingOwned._id },
-            { $set: {
-                accessTokenEnc: pending.accessTokenEnc,
-                refreshTokenEnc: pending.refreshTokenEnc,
-                tokenExpiresAt: pending.tokenExpiresAt,
-                refreshTokenExpiresAt: pending.refreshTokenExpiresAt,
-                scopes: pending.scopes,
-                // A pending row always comes from OAuth — stamp it so claiming onto a store that was
-                // previously connected via the custom-app (Prerelease) flow clears that marker.
-                authMethod: 'oauth',
-                shopName: pending.shopName || existingOwned.shopName || null,
-                shopCurrency: pending.shopCurrency || existingOwned.shopCurrency || null,
-                ownerEmail: ownerEmail || existingOwned.ownerEmail || null,
-                status: 'active',
-                updatedAt: now
-            } }
-        );
-        await collection.deleteOne({ _id: pending._id });
-        return toPublic(await collection.findOne({ _id: existingOwned._id }));
+        return toPublic(await connections.mergePending(pending._id, existingOwned._id, {
+            accessTokenEnc: pending.accessTokenEnc,
+            refreshTokenEnc: pending.refreshTokenEnc,
+            tokenExpiresAt: pending.tokenExpiresAt,
+            refreshTokenExpiresAt: pending.refreshTokenExpiresAt,
+            scopes: pending.scopes,
+            // A pending row always comes from OAuth — stamp it so claiming onto a store that was
+            // previously connected via the custom-app (Prerelease) flow clears that marker.
+            authMethod: 'oauth',
+            shopName: pending.shopName || existingOwned.shopName || null,
+            shopCurrency: pending.shopCurrency || existingOwned.shopCurrency || null,
+            ownerEmail: ownerEmail || existingOwned.ownerEmail || null,
+            status: 'active',
+            updatedAt: now
+        }));
     }
 
-    await collection.updateOne(
-        { _id: pending._id },
-        { $set: { ownerSub, ownerEmail: ownerEmail || null, status: 'active', updatedAt: now }, $unset: { claimTokenHash: '' } }
-    );
-    return toPublic(await collection.findOne({ _id: pending._id }));
+    return toPublic(await connections.claimPending(pending._id, { ownerSub, ownerEmail: ownerEmail || null, status: 'active', updatedAt: now }));
 }
 
 /**
@@ -461,7 +422,7 @@ async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ow
  * hash, or null. For the decline handler, which needs the token to self-uninstall before deleting.
  */
 async function getPendingByClaim({ shopDomain, claimTokenHash }) {
-    return getDb().collection(COLLECTION_NAME).findOne({ shopDomain, status: 'pending', claimTokenHash });
+    return connections.findPending(shopDomain, claimTokenHash);
 }
 
 /**
@@ -472,7 +433,7 @@ async function getPendingByClaim({ shopDomain, claimTokenHash }) {
  * @returns {Promise<Array<Object>>}
  */
 async function findStalePending(cutoff) {
-    return getDb().collection(COLLECTION_NAME).find({ status: 'pending', createdAt: { $lt: cutoff } }).toArray();
+    return connections.listPendingBefore(cutoff);
 }
 
 /**
@@ -481,11 +442,7 @@ async function findStalePending(cutoff) {
  * Prefer {@link listConnectionsForUser} for the multi-store UI.
  */
 async function getConnectionForUser(ownerSub) {
-    const db = getDb();
-    const conn = await db
-        .collection(COLLECTION_NAME)
-        .findOne({ ownerSub, status: { $ne: 'uninstalled' } }, { sort: { updatedAt: -1 } });
-    return toPublic(conn);
+    return toPublic(await connections.findLatestByOwner(ownerSub));
 }
 
 /**
@@ -497,13 +454,7 @@ async function getConnectionForUser(ownerSub) {
  * @returns {Promise<Array<Object>>}
  */
 async function listConnectionsForUser(ownerSub) {
-    const db = getDb();
-    const conns = await db
-        .collection(COLLECTION_NAME)
-        .find({ ownerSub, status: { $ne: 'uninstalled' } })
-        .sort({ installedAt: 1 })
-        .toArray();
-    return conns.map(toPublic);
+    return (await connections.listByOwner(ownerSub)).map(toPublic);
 }
 
 /**
@@ -513,25 +464,19 @@ async function listConnectionsForUser(ownerSub) {
  * be actively connected to one portal account at a time.
  */
 async function findByShopDomain(shopDomain) {
-    const db = getDb();
-    const conn = await db
-        .collection(COLLECTION_NAME)
-        .findOne({ shopDomain, status: 'active' }, { sort: { updatedAt: -1 } });
-    return toPublic(conn);
+    return toPublic(await connections.findLatestActiveByShop(shopDomain));
 }
 
 /**
  * Returns a connection by id, public-shaped, or null.
  */
 async function getConnectionById(id) {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         const error = new Error('Invalid connection id');
         error.code = 'INVALID_ID';
         throw error;
     }
-    const db = getDb();
-    const conn = await db.collection(COLLECTION_NAME).findOne({ _id: new ObjectId(id) });
-    return toPublic(conn);
+    return toPublic(await connections.findById(id));
 }
 
 /**
@@ -539,53 +484,20 @@ async function getConnectionById(id) {
  * "Products to sync" export config, and a target location. Used by the automatic triggers
  * (PNV-end delta, n8n reconcile) to fan a sync out across every connected store.
  * Returns minimal docs (`_id`, `shopDomain`); the sync engine re-loads the token itself.
- * @returns {Promise<Array<{ _id: ObjectId, shopDomain: string }>>}
+ * @returns {Promise<Array<{ _id: string, shopDomain: string }>>}
  */
 async function listActiveSyncable() {
-    const db = getDb();
-    return db.collection(COLLECTION_NAME)
-        .find(
-            {
-                status: 'active',
-                accessTokenEnc: { $ne: null },
-                // Syncable when a scope source is selected: the legacy export-config field, a single
-                // `config.scope`, or a `config.scopes[]` array. Locations are validated per-scope at
-                // run time (a multi-source connection holds its locations per scope, not on the
-                // connection), so a missing connection-level `shopifyLocationId` no longer excludes it.
-                $or: [
-                    { 'config.exportConfigId': { $ne: null } },
-                    { 'config.scope.type': { $exists: true } },
-                    { 'config.scopes.0': { $exists: true } }
-                ]
-            },
-            { projection: { _id: 1, shopDomain: 1 } }
-        )
-        .toArray();
+    return connections.listSyncable();
 }
 
 /**
  * Lists active, sync-ready connections whose scope is a specific Own Source feed — used by the
  * importer to fan the Shopify push out to every store consuming a feed after it re-imports.
  * @param {string} feedId
- * @returns {Promise<Array<{ _id: ObjectId, shopDomain: string }>>}
+ * @returns {Promise<Array<{ _id: string, shopDomain: string }>>}
  */
 async function listConnectionsForFeed(feedId) {
-    const db = getDb();
-    return db.collection(COLLECTION_NAME)
-        .find(
-            {
-                status: 'active',
-                accessTokenEnc: { $ne: null },
-                // Match the feed whether it's the single `config.scope` or one entry of a
-                // multi-source `config.scopes[]` array.
-                $or: [
-                    { 'config.scope.type': 'own_source', 'config.scope.feedId': feedId },
-                    { 'config.scopes': { $elemMatch: { type: 'own_source', feedId } } }
-                ]
-            },
-            { projection: { _id: 1, shopDomain: 1 } }
-        )
-        .toArray();
+    return connections.listSyncableByFeed(feedId);
 }
 
 /**
@@ -593,13 +505,12 @@ async function listConnectionsForFeed(feedId) {
  * sync engine and the OAuth/locations flow — never expose the result over the API.
  */
 async function getConnectionWithToken(id) {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         const error = new Error('Invalid connection id');
         error.code = 'INVALID_ID';
         throw error;
     }
-    const db = getDb();
-    return db.collection(COLLECTION_NAME).findOne({ _id: new ObjectId(id) });
+    return connections.findById(id);
 }
 
 /**
@@ -607,13 +518,11 @@ async function getConnectionWithToken(id) {
  * Only whitelisted keys are accepted. Returns the public-shaped connection.
  */
 async function updateConnectionConfig(id, patch) {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         const error = new Error('Invalid connection id');
         error.code = 'INVALID_ID';
         throw error;
     }
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
 
     const allowed = [
         'exportConfigId', 'pricelistPriority', 'priceVatMode', 'priceFactor', 'priceRounding', 'futureDatedGuard',
@@ -661,7 +570,7 @@ async function updateConnectionConfig(id, patch) {
         if (Array.isArray(set['config.scopes'])) {
             // Identity first, so a save from a client that does not know `id`/`enabled`/`name`
             // cannot strip them from a source an external client is addressing.
-            const current = await collection.findOne({ _id: new ObjectId(id) }, { projection: { 'config.scopes': 1 } });
+            const current = await connections.findById(id);
             set['config.scopes'] = reconcileScopeIdentity(current?.config?.scopes, set['config.scopes']);
             set['config.scopes'] = set['config.scopes'].map((s) => {
                 if (!s) return s;
@@ -684,12 +593,7 @@ async function updateConnectionConfig(id, patch) {
         set.displayName = name ? name.slice(0, 60) : null;
     }
 
-    const result = await collection.findOneAndUpdate(
-        { _id: new ObjectId(id) },
-        { $set: set },
-        { returnDocument: 'after' }
-    );
-    const updated = result; // driver v6+: the doc itself (or null), no {value} wrapper
+    const updated = await connections.update(id, set);
     if (!updated) {
         const error = new Error('Connection not found');
         error.code = 'NOT_FOUND';
@@ -701,66 +605,50 @@ async function updateConnectionConfig(id, patch) {
 /**
  * Persists a renewed token set after a refresh. Obtaining a new expiring token retires the
  * previous one, so this must overwrite both the access and refresh tokens atomically.
- * @param {ObjectId|string} id
+ * @param {string} id
  * @param {{ accessToken:string, refreshToken:string, expiresIn:number, refreshTokenExpiresIn:number }} tokens
  */
 async function updateTokens(id, { accessToken, refreshToken, expiresIn, refreshTokenExpiresIn }) {
-    if (!ObjectId.isValid(id)) return;
-    await getDb().collection(COLLECTION_NAME).updateOne(
-        { _id: new ObjectId(id) },
-        {
-            $set: {
-                accessTokenEnc: encryptToken(accessToken),
-                refreshTokenEnc: refreshToken ? encryptToken(refreshToken) : null,
-                tokenExpiresAt: expiryDate(expiresIn),
-                refreshTokenExpiresAt: expiryDate(refreshTokenExpiresIn),
-                updatedAt: new Date()
-            }
-        }
-    );
+    if (!isValidId(id)) return;
+    await connections.update(id, {
+        accessTokenEnc: encryptToken(accessToken),
+        refreshTokenEnc: refreshToken ? encryptToken(refreshToken) : null,
+        tokenExpiresAt: expiryDate(expiresIn),
+        refreshTokenExpiresAt: expiryDate(refreshTokenExpiresIn),
+        updatedAt: new Date()
+    });
 }
 
 /**
  * Records the outcome of a sync run on the connection (drives the UI's "Last sync" /
  * "Sync status" summary). Never touches the connection `status` field (active/uninstalled).
- * @param {ObjectId|string} id
+ * @param {string} id
  * @param {{ lastSyncAt?: Date, lastSyncStatus?: string }} fields
  */
 async function updateLastSync(id, { lastSyncAt = new Date(), lastSyncStatus } = {}) {
-    if (!ObjectId.isValid(id)) return;
+    if (!isValidId(id)) return;
     const set = { lastSyncAt, updatedAt: new Date() };
     if (lastSyncStatus) set.lastSyncStatus = lastSyncStatus;
-    await getDb().collection(COLLECTION_NAME).updateOne({ _id: new ObjectId(id) }, { $set: set });
+    await connections.update(id, set);
 }
 
 /**
  * Sets the connection status (e.g. 'uninstalled' on app/uninstalled webhook, 'error' on failure).
  */
 async function setStatus(id, status, extra = {}) {
-    if (!ObjectId.isValid(id)) return;
-    const db = getDb();
-    await db.collection(COLLECTION_NAME).updateOne(
-        { _id: new ObjectId(id) },
-        { $set: { status, updatedAt: new Date(), ...extra } }
-    );
+    if (!isValidId(id)) return;
+    await connections.update(id, { status, updatedAt: new Date(), ...extra });
 }
 
 /**
  * Marks every connection for a shop domain as uninstalled (app/uninstalled webhook). Both tokens
  * are cleared (uninstall revokes them). The connection ROW is kept (status: 'uninstalled', hidden
  * from the portal list) so a later reinstall reuses it and preserves the partner's config.
- * @returns {Promise<Array<ObjectId>>} ids of the affected connections (so the caller can drop
+ * @returns {Promise<Array<string>>} ids of the affected connections (so the caller can drop
  *   their product maps).
  */
 async function markUninstalledByShop(shopDomain) {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-    const affected = await collection.find({ shopDomain }, { projection: { _id: 1 } }).toArray();
-    await collection.updateMany(
-        { shopDomain },
-        { $set: { status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date() } }
-    );
-    return affected.map((c) => c._id);
+    return connections.markUninstalled(shopDomain);
 }
 
 /**
@@ -769,78 +657,33 @@ async function markUninstalledByShop(shopDomain) {
  * @param {string} feedId
  */
 async function unlinkFeedFromConnections(feedId) {
-    const db = getDb();
-    // Clear a legacy single scope pointing at the feed…
-    const single = await db.collection(COLLECTION_NAME).updateMany(
-        { 'config.scope.type': 'own_source', 'config.scope.feedId': feedId },
-        { $set: { 'config.scope': null, updatedAt: new Date() } }
-    );
-    // …and pull the feed out of any multi-source `config.scopes[]` array.
-    const multi = await db.collection(COLLECTION_NAME).updateMany(
-        { 'config.scopes': { $elemMatch: { type: 'own_source', feedId } } },
-        { $pull: { 'config.scopes': { type: 'own_source', feedId } }, $set: { updatedAt: new Date() } }
-    );
-    return (single.modifiedCount || 0) + (multi.modifiedCount || 0);
+    return connections.unlinkFeed(feedId);
 }
 
 /**
  * Hard-deletes EVERY connection row for a shop domain — the `shop/redact` GDPR webhook.
  * By the time Shopify sends it (48h after uninstall) the rows are already `uninstalled`
  * with tokens cleared; this erases the residual record (domain, owner, config) entirely.
- * @returns {Promise<Array<ObjectId>>} ids of the deleted connections (so the caller can
+ * @returns {Promise<Array<string>>} ids of the deleted connections (so the caller can
  *   drop their product maps and sync history).
  */
 async function deleteByShopDomain(shopDomain) {
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-    const affected = await collection.find({ shopDomain }, { projection: { _id: 1 } }).toArray();
-    await collection.deleteMany({ shopDomain });
-    return affected.map((c) => c._id);
+    return connections.removeByShop(shopDomain);
 }
 
 /**
  * Hard-deletes a connection (explicit user disconnect). Returns true if removed.
  */
 async function deleteConnection(id) {
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         const error = new Error('Invalid connection id');
         error.code = 'INVALID_ID';
         throw error;
     }
-    const db = getDb();
-    const result = await db.collection(COLLECTION_NAME).deleteOne({ _id: new ObjectId(id) });
-    return result.deletedCount > 0;
-}
-
-/**
- * Creates indexes for the connection + map + job collections. Called once at startup.
- */
-async function ensureIndexes() {
-    try {
-        const db = getDb();
-        await db.collection(COLLECTION_NAME).createIndex({ ownerSub: 1, shopDomain: 1 }, { unique: true });
-        await db.collection(COLLECTION_NAME).createIndex({ shopDomain: 1 });
-        await db.collection(COLLECTION_NAME).createIndex({ status: 1 });
-
-        // Pre-OAuth app registrations (custom_oauth flow) self-expire an hour after creation so an
-        // abandoned "Connect" never leaves an app's client secret parked indefinitely.
-        await db.collection(REGISTRATION_COLLECTION).createIndex({ createdAt: 1 }, { expireAfterSeconds: 3600 });
-
-        // Forward-declared collections for the sync engine (design §6) — index now so the
-        // data plane can be added later without a migration.
-        await db.collection('shopify_product_map').createIndex({ connectionId: 1, sku: 1 });
-        await db.collection('shopify_product_map').createIndex({ connectionId: 1, parentCode: 1 });
-        await db.collection('shopify_sync_jobs').createIndex({ connectionId: 1, status: 1 });
-        await db.collection('shopify_sync_jobs').createIndex({ nextAttemptAt: 1 }, { sparse: true });
-
-        console.log('[shopify] Connection indexes ensured.');
-    } catch (error) {
-        console.error('[shopify] Index creation error:', error.message);
-    }
+    return connections.remove(id);
 }
 
 module.exports = {
-    COLLECTION_NAME,
     DEFAULT_SCOPES,
     DEFAULT_CONFIG,
     canPublish,
@@ -872,6 +715,5 @@ module.exports = {
     markUninstalledByShop,
     unlinkFeedFromConnections,
     deleteByShopDomain,
-    deleteConnection,
-    ensureIndexes
+    deleteConnection
 };

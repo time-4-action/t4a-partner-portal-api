@@ -1,7 +1,6 @@
 const crypto = require('crypto');
-const { getDb } = require('../db/mongo.service');
-const { ObjectId } = require('mongodb');
-const { COLLECTION_NAME } = require('./shopifyConnection.service');
+const { connections } = require('../../repositories');
+const { isValidId } = require('../../utils/ids');
 
 /**
  * API keys for the Sources API (`docs/sources-api.md`) — one or more per **connected store**.
@@ -34,7 +33,7 @@ function notFound(message) {
  * @param {string|null} [createdBySub]
  */
 async function createConnectionApiKey(connectionId, name, createdBySub = null) {
-    if (!ObjectId.isValid(connectionId)) throw Object.assign(new Error('Invalid connection id'), { code: 'INVALID_ID' });
+    if (!isValidId(connectionId)) throw Object.assign(new Error('Invalid connection id'), { code: 'INVALID_ID' });
     const rawKey = `${KEY_PREFIX}${crypto.randomBytes(32).toString('hex')}`;
     const now = new Date();
     const keyRecord = {
@@ -50,22 +49,15 @@ async function createConnectionApiKey(connectionId, name, createdBySub = null) {
         revokedAt: null,
         isActive: true
     };
-    const result = await getDb().collection(COLLECTION_NAME).updateOne(
-        { _id: new ObjectId(connectionId) },
-        { $push: { apiKeys: keyRecord } }
-    );
-    if (result.matchedCount === 0) throw notFound('Connection not found');
+    if (!await connections.addApiKey(connectionId, keyRecord)) throw notFound('Connection not found');
     const { keyHash: _omit, ...safe } = keyRecord;
     return { rawKey, keyRecord: safe };
 }
 
 /** Lists a connection's keys without their hashes, newest first. */
 async function listConnectionApiKeys(connectionId) {
-    if (!ObjectId.isValid(connectionId)) throw Object.assign(new Error('Invalid connection id'), { code: 'INVALID_ID' });
-    const conn = await getDb().collection(COLLECTION_NAME).findOne(
-        { _id: new ObjectId(connectionId) },
-        { projection: { apiKeys: 1 } }
-    );
+    if (!isValidId(connectionId)) throw Object.assign(new Error('Invalid connection id'), { code: 'INVALID_ID' });
+    const conn = await connections.findById(connectionId);
     if (!conn) throw notFound('Connection not found');
     return (conn.apiKeys || [])
         .map(({ keyHash: _omit, ...rest }) => rest)
@@ -74,12 +66,8 @@ async function listConnectionApiKeys(connectionId) {
 
 /** Revokes a key. A revoked key is refused from the next request on; the record stays. */
 async function revokeConnectionApiKey(connectionId, keyId) {
-    if (!ObjectId.isValid(connectionId)) throw Object.assign(new Error('Invalid connection id'), { code: 'INVALID_ID' });
-    const result = await getDb().collection(COLLECTION_NAME).updateOne(
-        { _id: new ObjectId(connectionId), 'apiKeys.keyId': keyId },
-        { $set: { 'apiKeys.$.isActive': false, 'apiKeys.$.revokedAt': new Date() } }
-    );
-    if (result.matchedCount === 0) throw notFound('API key not found');
+    if (!isValidId(connectionId)) throw Object.assign(new Error('Invalid connection id'), { code: 'INVALID_ID' });
+    if (!await connections.updateApiKey(connectionId, keyId, { isActive: false, revokedAt: new Date() })) throw notFound('API key not found');
     return true;
 }
 
@@ -91,15 +79,11 @@ async function revokeConnectionApiKey(connectionId, keyId) {
 async function verifyConnectionApiKey(rawKey) {
     if (typeof rawKey !== 'string' || !rawKey.startsWith(KEY_PREFIX)) return null;
     const keyHash = hashKey(rawKey);
-    const collection = getDb().collection(COLLECTION_NAME);
-    const connection = await collection.findOne({ apiKeys: { $elemMatch: { keyHash, isActive: true } } });
+    const connection = await connections.findByActiveKeyHash(keyHash);
     if (!connection) return null;
     const keyRecord = connection.apiKeys.find((k) => k.keyHash === keyHash && k.isActive);
     if (!keyRecord) return null;
-    collection.updateOne(
-        { _id: connection._id, 'apiKeys.keyId': keyRecord.keyId },
-        { $set: { 'apiKeys.$.lastUsedAt': new Date() } }
-    ).catch(() => {});
+    connections.updateApiKey(connection._id, keyRecord.keyId, { lastUsedAt: new Date() }).catch(() => {});
     const { keyHash: _omit, ...safe } = keyRecord;
     return { connection, keyRecord: safe };
 }

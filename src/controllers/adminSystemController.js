@@ -1,4 +1,4 @@
-const { getDb } = require('../services/db/mongo.service');
+const { ownSources, importRuns, schedulerState } = require('../repositories');
 const pnvScheduler = require('../services/pnv/pnvScheduler.service');
 const pendingCleanup = require('../services/shopify/pendingCleanup.service');
 const externalImport = require('../services/external/externalImport.service');
@@ -6,7 +6,7 @@ const externalImport = require('../services/external/externalImport.service');
 /**
  * Read/trigger surface for the t4a-admin "Catalogue Sync" page. Gated by internalAdminToken
  * (shared bearer), it exposes the in-app schedulers' status + history and lets an admin trigger
- * a run on demand — without the admin app ever touching MongoDB directly. No secrets are returned.
+ * a run on demand — without the admin app ever touching the database directly. No secrets are returned.
  */
 
 /** Own Sources scheduler enabled? Mirrors externalScheduler.service.js's EXTERNAL_SCHEDULER gate. */
@@ -21,21 +21,11 @@ function ownSourcesEnabled() {
  */
 exports.syncStatus = async (req, res) => {
     try {
-        const db = getDb();
-
         // ── PNV catalogue refresh (state doc + computed isRunning + run history) ──
         const pnv = await pnvScheduler.getStatus();
 
         // ── Own Sources: per-feed health summary + recent run history across all feeds ──
-        const feedDocs = await db.collection('own_sources')
-            .find({})
-            .project({
-                feedId: 1, brand: 1, ownerSub: 1, ownerEmail: 1, status: 1,
-                'schedule.enabled': 1, 'schedule.frequency': 1, nextRunAt: 1,
-                lockedUntil: 1, runningBy: 1, health: 1
-            })
-            .sort({ 'health.lastImportAt': -1 })
-            .toArray();
+        const feedDocs = await ownSources.listAll();
         const now = Date.now();
         const feeds = feedDocs.map((f) => ({
             feedId: f.feedId,
@@ -53,11 +43,10 @@ exports.syncStatus = async (req, res) => {
                 counts: f.health?.counts || null
             }
         }));
-        const ownSourceRuns = await db.collection('external_import_runs')
-            .find({}).sort({ finishedAt: -1 }).limit(20).toArray();
+        const ownSourceRuns = await importRuns.listRecent(20);
 
         // ── Shopify pending-cleanup (best-effort sweep; minimal last-sweep state) ──
-        const sweepState = await db.collection('scheduler_state').findOne({ _id: pendingCleanup.STATE_ID });
+        const sweepState = await schedulerState.find(pendingCleanup.STATE_ID);
         const shopifyCleanup = {
             intervalMs: pendingCleanup.SWEEP_INTERVAL_MS,
             pendingTtlMs: pendingCleanup.PENDING_TTL_MS,

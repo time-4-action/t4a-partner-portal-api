@@ -1,5 +1,5 @@
 const saveAnalyticsData = async (logData) => {
-    // MongoDB write removed — analytics collection dropped
+    // Database write removed — the analytics collection was dropped
 };
 
 const monitorFunction = async (fn, actionName, metadata = {}) => {

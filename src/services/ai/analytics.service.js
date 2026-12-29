@@ -1,7 +1,7 @@
-const { getDb } = require('../db/mongo.service');
+const { aiRuns } = require('../../repositories');
 
 /**
- * Logs AI token usage to the 'aiAnalytics' collection in MongoDB.
+ * Logs AI token usage to the database.
  *
  * This function is designed to be a non-critical, "fire-and-forget" operation.
  * If it fails, it will log an error to the console but will not throw an exception,
@@ -22,8 +22,7 @@ async function logAiUsage(operationId, usageMetadata, modelName) {
     }
 
     try {
-        const db = getDb();
-        await db.collection('aiAnalytics').insertOne({
+        await aiRuns.logUsage({
             exportId: operationId, // Renamed for consistency with previous implementation
             model: modelName,
             input_tokens: usageMetadata.promptTokenCount,

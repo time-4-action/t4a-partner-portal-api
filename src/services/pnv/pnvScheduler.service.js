@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { CronExpressionParser } = require('cron-parser');
-const { getDb } = require('../db/mongo.service');
+const { schedulerState, pnvRuns } = require('../../repositories');
 const { runPnvProductSync } = require('./pnvProductsSync.service');
 const { identifyProductCategories } = require('../ai/categoryIdentification.service');
 const { getAiEnabledExports } = require('../../services/exports.service');
@@ -20,17 +20,13 @@ const { syncAllConnections } = require('../shopify/shopifySync.service');
  *   3. Shopify push fan-out across all connected stores (trigger 'pnv')
  *
  * Mechanism mirrors the Own Sources scheduler (externalScheduler.service.js): a ~30 s tick +
- * a persisted `nextRunAt` + an atomic Mongo claim-lock in the `scheduler_state` collection.
+ * a persisted `nextRunAt` + an atomic claim-lock in `scheduler_state`.
  * That makes it restart-safe (a missed slot while the API was down fires once at boot) and
  * multi-instance-safe (the findOneAndUpdate IS the lock — only one instance claims a slot;
  * a crashed run's lock expires after LOCK_MS and the next slot is recomputed).
  */
 
-const STATE_COLLECTION = 'scheduler_state';
 const STATE_ID = 'pnv-products-sync';
-// Per-run history (mirrors external_import_runs / shopify_sync_jobs). The scheduler_state doc only
-// holds the LATEST run; this collection keeps the trail the admin "Catalogue Sync" page shows.
-const RUNS_COLLECTION = 'pnv_sync_runs';
 
 const TICK_MS = 30 * 1000;
 // PNV download + Metakocka enrichment + AI categorization can legitimately take a while —
@@ -64,15 +60,10 @@ function nextRunAfter(schedule, from = new Date()) {
  * restart-safe "missed while down → run once at boot" behavior).
  */
 async function ensureState(schedule) {
-    const col = getDb().collection(STATE_COLLECTION);
-    const existing = await col.findOne({ _id: STATE_ID });
+    const existing = await schedulerState.find(STATE_ID);
     if (!existing || existing.schedule !== schedule || !existing.nextRunAt) {
         const nextRunAt = nextRunAfter(schedule);
-        await col.updateOne(
-            { _id: STATE_ID },
-            { $set: { schedule, nextRunAt, updatedAt: new Date() }, $setOnInsert: { lockedUntil: null, runningBy: null } },
-            { upsert: true }
-        );
+        await schedulerState.save(STATE_ID, { schedule, nextRunAt, updatedAt: new Date() }, { lockedUntil: null, runningBy: null });
         console.log(`[pnv-scheduler] schedule "${schedule}" — next run ${nextRunAt.toISOString()}`);
     } else {
         console.log(`[pnv-scheduler] schedule "${schedule}" — next run ${new Date(existing.nextRunAt).toISOString()} (persisted)`);
@@ -90,26 +81,14 @@ async function ensureState(schedule) {
  * Clear it so the next due slot fires immediately.
  */
 async function releaseOrphanLock() {
-    const res = await getDb().collection(STATE_COLLECTION).updateOne(
-        { _id: STATE_ID, runningBy: { $ne: null } },
-        { $set: { lockedUntil: null, runningBy: null } }
-    );
-    if (res.modifiedCount) {
+    if (await schedulerState.releaseLock(STATE_ID)) {
         console.log('[pnv-scheduler] cleared an orphaned run-lock from a previous process (a run was interrupted mid-flight).');
     }
 }
 
 /** Atomically claims a due slot. Returns the state doc when claimed, null otherwise. */
 async function claimDueSlot(nowMs) {
-    const now = new Date(nowMs);
-    return getDb().collection(STATE_COLLECTION).findOneAndUpdate(
-        {
-            _id: STATE_ID,
-            nextRunAt: { $ne: null, $lte: now },
-            $or: [{ lockedUntil: null }, { lockedUntil: { $lte: now } }]
-        },
-        { $set: { lockedUntil: new Date(nowMs + LOCK_MS), runningBy: INSTANCE_ID, lastStartedAt: now } }
-    );
+    return schedulerState.claimDue(STATE_ID, new Date(nowMs), new Date(nowMs + LOCK_MS), INSTANCE_ID);
 }
 
 /**
@@ -121,8 +100,7 @@ async function heartbeat(nowMs) {
     if (nowMs - lastHeartbeatMs < HEARTBEAT_MS) return;
     lastHeartbeatMs = nowMs;
     try {
-        const st = await getDb().collection(STATE_COLLECTION)
-            .findOne({ _id: STATE_ID }, { projection: { nextRunAt: 1, lockedUntil: 1, runningBy: 1 } });
+        const st = await schedulerState.find(STATE_ID);
         if (!st?.nextRunAt) {
             console.log('[pnv-scheduler] armed — no nextRunAt set yet.');
             return;
@@ -140,22 +118,17 @@ async function heartbeat(nowMs) {
 /** Records the run outcome, advances `nextRunAt` from NOW (no burst catch-up), frees the lock. */
 async function finishSlot(schedule, { result, error = null, stats = null, startedAt }) {
     const now = new Date();
-    await getDb().collection(STATE_COLLECTION).updateOne(
-        { _id: STATE_ID },
-        {
-            $set: {
-                nextRunAt: nextRunAfter(schedule, now),
-                lockedUntil: null,
-                runningBy: null,
-                lastFinishedAt: now,
-                lastDurationMs: startedAt ? now - startedAt : null,
-                lastResult: result,
-                lastError: error,
-                lastStats: stats,
-                updatedAt: now
-            }
-        }
-    );
+    await schedulerState.update(STATE_ID, {
+        nextRunAt: nextRunAfter(schedule, now),
+        lockedUntil: null,
+        runningBy: null,
+        lastFinishedAt: now,
+        lastDurationMs: startedAt ? now - startedAt : null,
+        lastResult: result,
+        lastError: error,
+        lastStats: stats,
+        updatedAt: now
+    });
 }
 
 /**
@@ -264,7 +237,7 @@ async function tick() {
 /** Appends a run record to the history collection. Best-effort — never blocks/fails a run. */
 async function recordRun({ trigger, startedAt, result, error = null, stats = null, finishedAt = new Date() }) {
     try {
-        await getDb().collection(RUNS_COLLECTION).insertOne({
+        await pnvRuns.insert({
             trigger,
             result,
             error,
@@ -281,8 +254,7 @@ async function recordRun({ trigger, startedAt, result, error = null, stats = nul
 
 /** Most recent runs, newest-first (for the admin Catalogue Sync page). */
 async function listRuns(limit = 20) {
-    return getDb().collection(RUNS_COLLECTION)
-        .find({}).sort({ startedAt: -1 }).limit(limit).toArray();
+    return pnvRuns.listRecent(limit);
 }
 
 /**
@@ -292,7 +264,7 @@ async function listRuns(limit = 20) {
 async function getStatus() {
     const now = Date.now();
     const schedule = configuredSchedule();
-    const st = await getDb().collection(STATE_COLLECTION).findOne({ _id: STATE_ID });
+    const st = await schedulerState.find(STATE_ID);
     const isRunning = !!(st?.runningBy && st?.lockedUntil && new Date(st.lockedUntil).getTime() > now);
     const runs = await listRuns(20);
     return {
@@ -318,36 +290,24 @@ async function getStatus() {
  * must work even when the scheduler is disabled and has never created one.
  */
 async function claimManualSlot(nowMs) {
-    const now = new Date(nowMs);
-    const col = getDb().collection(STATE_COLLECTION);
-    await col.updateOne(
-        { _id: STATE_ID },
-        { $setOnInsert: { schedule: null, nextRunAt: null, lockedUntil: null, runningBy: null } },
-        { upsert: true }
-    );
-    return col.findOneAndUpdate(
-        { _id: STATE_ID, $or: [{ lockedUntil: null }, { lockedUntil: { $lte: now } }] },
-        { $set: { lockedUntil: new Date(nowMs + LOCK_MS), runningBy: `manual_${INSTANCE_ID}`, lastStartedAt: now } },
-        { returnDocument: 'after' }
-    );
+    // The state row may not exist yet (no cron configured) — make sure it does, then claim it.
+    await schedulerState.ensure(STATE_ID, { schedule: null, nextRunAt: null, lockedUntil: null, runningBy: null });
+    return schedulerState.claimNow(STATE_ID, new Date(nowMs), new Date(nowMs + LOCK_MS), `manual_${INSTANCE_ID}`);
 }
 
 /** Records a manual run's outcome and frees the lock — WITHOUT advancing `nextRunAt` (a manual run must not disturb the cron cadence). */
 async function finishManual({ result, error = null, stats = null, startedAt }) {
     const now = new Date();
-    await getDb().collection(STATE_COLLECTION).updateOne(
-        { _id: STATE_ID },
-        { $set: {
-            lockedUntil: null,
-            runningBy: null,
-            lastFinishedAt: now,
-            lastDurationMs: startedAt ? now - startedAt : null,
-            lastResult: result,
-            lastError: error,
-            lastStats: stats,
-            updatedAt: now
-        } }
-    );
+    await schedulerState.update(STATE_ID, {
+        lockedUntil: null,
+        runningBy: null,
+        lastFinishedAt: now,
+        lastDurationMs: startedAt ? now - startedAt : null,
+        lastResult: result,
+        lastError: error,
+        lastStats: stats,
+        updatedAt: now
+    });
 }
 
 /**
@@ -356,10 +316,9 @@ async function finishManual({ result, error = null, stats = null, startedAt }) {
  * in the background, records history, and frees the lock without touching the schedule.
  */
 async function runManualRefresh() {
-    const claimed = await claimManualSlot(Date.now());
-    if (!claimed) return { started: false, reason: 'already_running' };
+    const startedAt = new Date();
+    if (!await claimManualSlot(startedAt.getTime())) return { started: false, reason: 'already_running' };
 
-    const startedAt = new Date(claimed.lastStartedAt || Date.now());
     console.log('[pnv-scheduler] manual catalogue refresh requested.');
     (async () => {
         try {
@@ -374,16 +333,6 @@ async function runManualRefresh() {
         }
     })();
     return { started: true, startedAt: startedAt.toISOString() };
-}
-
-/** Index for the run-history collection. Called once at startup (works even when the cron is off). */
-async function ensureIndexes() {
-    try {
-        await getDb().collection(RUNS_COLLECTION).createIndex({ startedAt: -1 });
-        console.log('[pnv-scheduler] run-history index ensured.');
-    } catch (e) {
-        console.error('[pnv-scheduler] index creation error:', e.message);
-    }
 }
 
 /** Starts the scheduler (called once from index.js after the DB connects). */
@@ -416,4 +365,4 @@ function stop() {
     if (timer) { clearInterval(timer); timer = null; }
 }
 
-module.exports = { start, stop, tick, runScheduledRefresh, runManualRefresh, getStatus, listRuns, ensureIndexes, INSTANCE_ID };
+module.exports = { start, stop, tick, runScheduledRefresh, runManualRefresh, getStatus, listRuns, INSTANCE_ID };

@@ -78,7 +78,7 @@ async function resolveToken(connectionId) {
  * Returns a currently-valid Admin API access token for a connection, refreshing it first if
  * it's within the skew window. Concurrent calls for the same connection share one refresh.
  *
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @returns {Promise<string>} a fresh access token
  * @throws {Error} code `REAUTH_REQUIRED` (reconnect needed), `NOT_ACTIVE`, or `NOT_FOUND`
  */

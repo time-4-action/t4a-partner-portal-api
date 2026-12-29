@@ -283,7 +283,7 @@ suite('writes', {
         const jobs = require('../../src/services/shopify/shopifySyncJobs.service');
         const ai = require('../../src/services/ai/categoryIdentification.service');
         record('runs', [await jobs.failInterruptedRuns(), await ai.failInterruptedCategorizationRuns(), await jobs.failInterruptedRuns()]);
-        await require('../../src/services/customExport.service').ensureIndexesAndMigrate();
+        await require('../../src/repositories').exportConfigs.backfillOwners();
     },
 
     async 'connecting a store'({ http, call, record }) {

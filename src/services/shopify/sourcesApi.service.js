@@ -7,7 +7,7 @@ const { getAllExportConfigs, getExportConfigById, getDistinctPricelists } = requ
 const { getAiEnabledExports } = require('../exports.service');
 const ownSource = require('../external/ownSource.service');
 const titlePattern = require('./titlePattern');
-const { getDb } = require('../db/mongo.service');
+const { products, externalProducts } = require('../../repositories');
 const pnvScheduler = require('../pnv/pnvScheduler.service');
 const { normalizePriceFactor } = require('./priceFactor.util');
 const { normalizePriceRounding, DEFAULT_PRICE_ROUNDING } = require('./priceRounding.util');
@@ -175,14 +175,12 @@ async function categorySetOptions(scope) {
  */
 async function titleSample(scope, sets) {
     try {
-        const db = getDb();
-        const query = { active: { $ne: false }, product_name: { $nin: [null, ''] } };
         let product = null;
         if (scope.type === 'own_source') {
             if (!scope.feedId) return null;
-            product = await db.collection('external_products').findOne({ ...query, feedId: scope.feedId }, { sort: { product_name: 1 } });
+            product = await externalProducts.findFirstNamed(scope.feedId);
         } else {
-            product = await db.collection('products').findOne(query, { sort: { product_name: 1 } });
+            product = await products.findFirstNamed();
         }
         if (!product) return null;
         const facts = titlePattern.titleFacts(product, {

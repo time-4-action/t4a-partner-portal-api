@@ -1,21 +1,16 @@
 const connectionService = require('./shopifyConnection.service');
 const tokenService = require('./shopifyToken.service');
 const shopifyApi = require('./shopifyApi.service');
-const { getDb } = require('../db/mongo.service');
+const { schedulerState } = require('../../repositories');
 
 // Last-sweep metadata lives in the shared scheduler_state collection so the admin "Catalogue Sync"
 // page can show when this best-effort sweep last ran (it keeps no other state).
-const STATE_COLLECTION = 'scheduler_state';
 const STATE_ID = 'shopify-pending-cleanup';
 
 /** Records the latest sweep outcome (best-effort — a failed write never affects the sweep). */
 async function recordSweep(removed) {
     try {
-        await getDb().collection(STATE_COLLECTION).updateOne(
-            { _id: STATE_ID },
-            { $set: { lastSweepAt: new Date(), lastRemoved: removed, intervalMs: SWEEP_INTERVAL_MS, pendingTtlMs: PENDING_TTL_MS } },
-            { upsert: true }
-        );
+        await schedulerState.save(STATE_ID, { lastSweepAt: new Date(), lastRemoved: removed, intervalMs: SWEEP_INTERVAL_MS, pendingTtlMs: PENDING_TTL_MS });
     } catch (err) {
         console.error('[shopify-cleanup] recordSweep failed:', err.message);
     }

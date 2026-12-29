@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { getDb } = require('../db/mongo.service');
+const repositories = require('../../repositories');
 const { getValidAccessToken } = require('./shopifyToken.service');
 const connectionService = require('./shopifyConnection.service');
 const titlePattern = require('./titlePattern');
@@ -38,7 +38,6 @@ const {
  * Runs are serialized per shop ({@link module:shopifyQueue.service}) so two never race.
  */
 
-const PRODUCTS_COLLECTION = 'products';
 const PORTAL_APP_NS = 'gid://t4a-partner-portal';
 
 /** Shopify caps `inventorySetQuantities` at 250 quantities; stay well under for safety. */
@@ -339,12 +338,11 @@ function sourceTags(scopeId) {
  *   variantCode:string|null, sku:string, barcode:string|null, quantity:number }> }>}
  */
 async function buildScope(config) {
-    const db = getDb();
-    // `active: { $ne: false }` (not `active: true`) so the base set matches the export
+    // "not switched off" (not "active") so the base set matches the export
     // preview / CSV path (product.service.js getAllProducts), which includes products
-    // whose `active` flag was never explicitly set. Using `active: true` silently
+    // whose `active` flag was never explicitly set. Using "active" silently
     // dropped those from the sync while the preview still showed them.
-    const products = await db.collection(PRODUCTS_COLLECTION).find({ active: { $ne: false } }).toArray();
+    const products = await repositories.products.listNotSwitchedOff();
     const filtered = applyFilters(products, config.filters || {}, config.pricelistPriority || []);
     return { products: filtered, items: itemsFromProducts(filtered) };
 }
@@ -2362,7 +2360,7 @@ async function executeRun(connection, job, token) {
  * Rejects fast (typed errors) when the connection isn't syncable or a run is already in
  * flight for the shop, so a double-click can't launch two overlapping runs.
  *
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @param {{ trigger?: string }} [opts]
  * @returns {Promise<Object>} the started job
  */

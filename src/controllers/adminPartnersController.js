@@ -1,5 +1,5 @@
-const { ObjectId } = require('mongodb');
-const { getDb } = require('../services/db/mongo.service');
+const repositories = require('../repositories');
+const { isValidId } = require('../utils/ids');
 
 /**
  * Read-only insight surface for the t4a-admin "Partners" section. Every endpoint
@@ -31,54 +31,20 @@ function publicFeed(f) {
  */
 exports.overview = async (req, res) => {
     try {
-        const db = getDb();
         const subsFilter = (req.query.subs || '')
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean);
-        const match = subsFilter.length ? { ownerSub: { $in: subsFilter } } : {};
-        const ownerMatch = subsFilter.length ? { 'owner.sub': { $in: subsFilter } } : {};
         const since = new Date(Date.now() - DOWNLOADS_WINDOW_MS);
 
-        const [connAgg, feedAgg, exportAgg, downloadAgg, rollups, topEventsAgg] = await Promise.all([
-            db.collection('shopify_connections').aggregate([
-                { $match: { ...match, status: { $ne: 'uninstalled' } } },
-                { $sort: { lastSyncAt: -1 } },
-                { $group: {
-                    _id: '$ownerSub',
-                    total: { $sum: 1 },
-                    active: { $sum: { $cond: [{ $eq: ['$status', 'active'] }, 1, 0] } },
-                    lastSyncAt: { $max: '$lastSyncAt' },
-                    lastSyncStatus: { $first: '$lastSyncStatus' },
-                    email: { $first: '$ownerEmail' }
-                } }
-            ]).toArray(),
-            db.collection('own_sources').aggregate([
-                { $match: match },
-                { $sort: { 'health.lastImportAt': -1 } },
-                { $group: {
-                    _id: '$ownerSub',
-                    total: { $sum: 1 },
-                    active: { $sum: { $cond: [{ $eq: ['$status', 'active'] }, 1, 0] } },
-                    lastImportAt: { $max: '$health.lastImportAt' },
-                    lastResult: { $first: '$health.lastResult' },
-                    email: { $first: '$ownerEmail' }
-                } }
-            ]).toArray(),
-            db.collection('export_configs').aggregate([
-                { $match: ownerMatch },
-                { $group: { _id: '$owner.sub', configs: { $sum: 1 }, email: { $first: '$owner.email' } } }
-            ]).toArray(),
-            db.collection('activity_log').aggregate([
-                { $match: { ...match, eventType: 'export_download', timestamp: { $gte: since } } },
-                { $group: { _id: '$ownerSub', downloads30d: { $sum: 1 } } }
-            ]).toArray(),
-            db.collection('partner_activity').find(match).toArray(),
-            db.collection('activity_log').aggregate([
-                { $match: match },
-                { $group: { _id: { ownerSub: '$ownerSub', eventType: '$eventType' }, count: { $sum: 1 } } },
-                { $sort: { count: -1 } }
-            ]).toArray()
+        const { connections, ownSources, exportConfigs, activity } = repositories;
+        const [connSummary, feedSummary, exportCounts, downloadCounts, rollups, topEvents] = await Promise.all([
+            connections.summariseByOwner(subsFilter),
+            ownSources.summariseByOwner(subsFilter),
+            exportConfigs.countByOwner(subsFilter),
+            activity.countEventsByPartner('export_download', since, subsFilter),
+            activity.listPartners(subsFilter),
+            activity.countEventsByPartnerAndType(subsFilter)
         ]);
 
         const map = new Map();
@@ -101,29 +67,29 @@ exports.overview = async (req, res) => {
             return row;
         };
 
-        for (const c of connAgg) {
-            const row = ensure(c._id, c.email);
+        for (const c of connSummary) {
+            const row = ensure(c.ownerSub, c.email);
             if (row) row.shopifyConnections = { total: c.total, active: c.active, lastSyncAt: c.lastSyncAt || null, lastSyncStatus: c.lastSyncStatus || null };
         }
-        for (const f of feedAgg) {
-            const row = ensure(f._id, f.email);
+        for (const f of feedSummary) {
+            const row = ensure(f.ownerSub, f.email);
             if (row) row.feeds = { total: f.total, active: f.active, lastImportAt: f.lastImportAt || null, lastResult: f.lastResult || null };
         }
-        for (const e of exportAgg) {
-            const row = ensure(e._id, e.email);
-            if (row) row.exports.configs = e.configs;
+        for (const e of exportCounts) {
+            const row = ensure(e.ownerSub, e.email);
+            if (row) row.exports.configs = e.count;
         }
-        for (const d of downloadAgg) {
-            const row = ensure(d._id);
-            if (row) row.exports.downloads30d = d.downloads30d;
+        for (const d of downloadCounts) {
+            const row = ensure(d.ownerSub);
+            if (row) row.exports.downloads30d = d.count;
         }
         for (const r of rollups) {
             const row = ensure(r.ownerSub, r.email);
             if (row) { row.lastActiveAt = r.lastActiveAt || null; row.loginCount = r.loginCount || 0; }
         }
-        for (const t of topEventsAgg) {
-            const row = ensure(t._id.ownerSub);
-            if (row && row.topEvents.length < 5) row.topEvents.push({ eventType: t._id.eventType, count: t.count });
+        for (const t of topEvents) {
+            const row = ensure(t.ownerSub);
+            if (row && row.topEvents.length < 5) row.topEvents.push({ eventType: t.eventType, count: t.count });
         }
 
         res.json({ success: true, partners: Array.from(map.values()) });
@@ -140,53 +106,25 @@ exports.overview = async (req, res) => {
  */
 exports.detail = async (req, res) => {
     try {
-        const db = getDb();
         const sub = req.params.sub;
         const since = new Date(Date.now() - DOWNLOADS_WINDOW_MS);
 
-        const connections = (await db.collection('shopify_connections')
-            .find({ ownerSub: sub, status: { $ne: 'uninstalled' } })
-            .sort({ installedAt: 1 })
-            .toArray()).map(publicConnection);
+        const connections = (await repositories.connections.listByOwner(sub)).map(publicConnection);
 
-        const connIds = connections.map((c) => new ObjectId(c._id));
-        const syncJobs = connIds.length
-            ? await db.collection('shopify_sync_jobs')
-                .find({ connectionId: { $in: connIds } })
-                .sort({ startedAt: -1 })
-                .limit(20)
-                .toArray()
+        const syncJobs = connections.length
+            ? await repositories.syncJobs.listByConnections(connections.map((c) => c._id), 20)
             : [];
 
-        const feeds = (await db.collection('own_sources')
-            .find({ ownerSub: sub })
-            .sort({ createdAt: 1 })
-            .toArray()).map(publicFeed);
+        const feeds = (await repositories.ownSources.listByOwner(sub)).map(publicFeed);
 
-        const exportConfigs = await db.collection('export_configs')
-            .find({ $or: [{ 'owner.sub': sub }, { 'accessList.sub': sub }] })
-            .project({ name: 1, description: 1, isActive: 1, preset: 1, createdAt: 1, updatedAt: 1, 'owner.sub': 1 })
-            .toArray();
+        const exportConfigs = await repositories.exportConfigs.listForPartner(sub);
 
-        const recentDownloads = await db.collection('activity_log')
-            .find({ ownerSub: sub, eventType: 'export_download' })
-            .sort({ timestamp: -1 })
-            .limit(20)
-            .toArray();
+        const recentDownloads = await repositories.activity.listEvents(sub, 20, 'export_download');
 
         const [eventBreakdown, topExports, rollup] = await Promise.all([
-            db.collection('activity_log').aggregate([
-                { $match: { ownerSub: sub } },
-                { $group: { _id: '$eventType', count: { $sum: 1 } } },
-                { $sort: { count: -1 } }
-            ]).toArray(),
-            db.collection('activity_log').aggregate([
-                { $match: { ownerSub: sub, eventType: 'export_download', timestamp: { $gte: since } } },
-                { $group: { _id: '$resourceId', count: { $sum: 1 } } },
-                { $sort: { count: -1 } },
-                { $limit: 5 }
-            ]).toArray(),
-            db.collection('partner_activity').findOne({ ownerSub: sub })
+            repositories.activity.countEventsByPartnerAndType([sub]),
+            repositories.activity.topResources(sub, 'export_download', since, 5),
+            repositories.activity.findPartner(sub)
         ]);
 
         // Resolve export-config names for the top-exports breakdown.
@@ -205,10 +143,10 @@ exports.detail = async (req, res) => {
                 exportConfigs,
                 recentDownloads,
                 mostInteractedWith: {
-                    events: eventBreakdown.map((e) => ({ eventType: e._id, count: e.count })),
+                    events: eventBreakdown.map((e) => ({ eventType: e.eventType, count: e.count })),
                     topExports: topExports.map((t) => ({
-                        exportConfigId: t._id,
-                        name: cfgById.get(String(t._id)) || null,
+                        exportConfigId: t.resourceId,
+                        name: cfgById.get(String(t.resourceId)) || null,
                         downloads: t.count
                     }))
                 }
@@ -223,13 +161,8 @@ exports.detail = async (req, res) => {
 /** GET /api/admin/partners/:sub/activity?limit=100 — reverse-chron event stream. */
 exports.activity = async (req, res) => {
     try {
-        const db = getDb();
         const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
-        const events = await db.collection('activity_log')
-            .find({ ownerSub: req.params.sub })
-            .sort({ timestamp: -1 })
-            .limit(limit)
-            .toArray();
+        const events = await repositories.activity.listEvents(req.params.sub, limit);
         res.json({ success: true, events });
     } catch (error) {
         console.error('[admin/partners] activity error:', error);
@@ -240,11 +173,7 @@ exports.activity = async (req, res) => {
 /** GET /api/admin/partners/:sub/notes — newest first. */
 exports.listNotes = async (req, res) => {
     try {
-        const db = getDb();
-        const notes = await db.collection('partner_notes')
-            .find({ ownerSub: req.params.sub })
-            .sort({ createdAt: -1 })
-            .toArray();
+        const notes = await repositories.partnerNotes.list(req.params.sub);
         res.json({ success: true, notes });
     } catch (error) {
         console.error('[admin/partners] listNotes error:', error);
@@ -263,16 +192,14 @@ exports.addNote = async (req, res) => {
         if (!text || !String(text).trim()) {
             return res.status(400).json({ success: false, error: 'text is required' });
         }
-        const db = getDb();
-        const doc = {
+        const note = await repositories.partnerNotes.insert({
             ownerSub: req.params.sub,
             text: String(text).trim(),
             authorName: authorName || 'Admin',
             authorEmail: authorEmail || null,
             createdAt: new Date()
-        };
-        const result = await db.collection('partner_notes').insertOne(doc);
-        res.status(201).json({ success: true, note: { ...doc, _id: result.insertedId.toString() } });
+        });
+        res.status(201).json({ success: true, note });
     } catch (error) {
         console.error('[admin/partners] addNote error:', error);
         res.status(500).json({ success: false, error: error.message });
@@ -282,15 +209,10 @@ exports.addNote = async (req, res) => {
 /** DELETE /api/admin/partners/:sub/notes/:noteId */
 exports.deleteNote = async (req, res) => {
     try {
-        if (!ObjectId.isValid(req.params.noteId)) {
+        if (!isValidId(req.params.noteId)) {
             return res.status(400).json({ success: false, error: 'invalid note id' });
         }
-        const db = getDb();
-        const result = await db.collection('partner_notes').deleteOne({
-            _id: new ObjectId(req.params.noteId),
-            ownerSub: req.params.sub
-        });
-        if (result.deletedCount === 0) {
+        if (!await repositories.partnerNotes.remove(req.params.sub, req.params.noteId)) {
             return res.status(404).json({ success: false, error: 'note not found' });
         }
         res.json({ success: true });

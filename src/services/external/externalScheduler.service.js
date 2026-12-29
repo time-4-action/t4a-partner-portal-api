@@ -8,7 +8,7 @@ const externalImport = require('./externalImport.service');
  * self-serve: a user sets "every 6 hours" / "daily 03:00" in the UI and the portal must just run
  * it, no n8n wiring.
  *
- * Mechanism — in-process tick + persisted `nextRunAt` + Mongo claim-lock (no extra infra):
+ * Mechanism — in-process tick + persisted `nextRunAt` + database claim-lock (no extra infra):
  *   1. A timer fires every ~60 s.
  *   2. Each tick ATOMICALLY claims due feeds (`ownSource.claimDueSource`) so a run can't double-
  *      fire — correct even if the API scales to >1 instance (the atomic findOneAndUpdate IS the

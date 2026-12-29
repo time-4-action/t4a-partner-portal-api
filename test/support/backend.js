@@ -17,7 +17,7 @@ process.env.MONGO_URI = url;
 process.env.MONGO_DB_NAME = name;
 
 const { ObjectId } = require('mongodb');
-const mongo = require('../../src/services/db/mongo.service');
+const { database } = require('../../src/repositories');
 
 const HEX = /^[0-9a-f]{24}$/;
 /** Fixtures write ids as hex strings; Mongo stores the two id fields as ObjectIds. */
@@ -30,17 +30,13 @@ const toMongo = (doc) => ({
 module.exports = {
     COLLECTIONS,
     async start() {
-        await mongo.connectToDb();
-        await require('../../src/services/customExport.service').ensureIndexesAndMigrate();
-        await require('../../src/services/shopify/shopifyConnection.service').ensureIndexes();
-        await require('../../src/services/external/ownSource.service').ensureIndexes();
-        await require('../../src/services/activity.service').ensureIndexes();
-        await require('../../src/services/pnv/pnvScheduler.service').ensureIndexes();
+        await database.connect();
+        await database.prepare();
     },
     async seed(collection, docs) {
-        if (docs.length) await mongo.getDb().collection(collection).insertMany(docs.map(toMongo));
+        if (docs.length) await database.collection(collection).insertMany(docs.map(toMongo));
     },
-    async dump(collection) { return mongo.getDb().collection(collection).find({}).sort({ $natural: 1 }).toArray(); },
-    async clear() { for (const c of COLLECTIONS) await mongo.getDb().collection(c).deleteMany({}); },
-    async stop() { await mongo.getDb().dropDatabase(); await mongo.getDb().client.close(); }
+    async dump(collection) { return database.collection(collection).find({}).sort({ $natural: 1 }).toArray(); },
+    async clear() { for (const c of COLLECTIONS) await database.collection(c).deleteMany({}); },
+    async stop() { await database.collection('products').db.dropDatabase(); await database.close(); }
 };

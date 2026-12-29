@@ -4,7 +4,7 @@
  * @description This service is responsible for processing the `products.csv` file downloaded from the PNV system.
  *              It parses the CSV data, transforms it into a structured JSON format, enriches it with data
  *              from other services (like Metakocka for stock and pricing), and finally synchronizes the
- *              resulting product data with the MongoDB database.
+ *              resulting product data with the database.
  */
 const { productMapping } = require("../../config/pnv/products")
 const { parse } = require('csv-parse');
@@ -12,7 +12,7 @@ const { getProductPricelist } = require("../metakocka/price.service");
 const { getWarehouseStock, getProductStockAmount } = require("../metakocka/warehouse.service");
 const { monitorFunction } = require('../analytics.service');
 const fs = require('fs');
-const { getDb } = require('../db/mongo.service');
+const { products } = require('../../repositories');
 const path = require('path');
 
 /**
@@ -157,7 +157,7 @@ const mapProduct = async (product, columnMapping, warehouseStock) => {
  * 2.  Parses the locally stored `products.csv` file.
  * 3.  Processes the raw product list to build a parent-child hierarchy. It groups all product variants (children) under their main product (parent).
  * 4.  Maps all parent products and their attached children into the final JSON structure, enriching them with stock and price data along the way.
- * 5.  Synchronizes the data with the MongoDB `products` collection:
+ * 5.  Synchronizes the data with the `products` table:
  *     - It marks any products currently in the DB but not in the new CSV as `active: false`.
  *     - It performs a bulk `upsert` operation to efficiently create new products and update existing ones.
  *
@@ -212,22 +212,17 @@ const processPnvProductExport = async (columnMapping = productMapping) => {
             }
         }
 
-        // Step 5: Synchronize the processed data with the MongoDB database.
-        console.log('Syncing products to MongoDB...');
-        const db = getDb();
-        const productsCollection = db.collection('products');
+        // Step 5: Synchronize the processed data with the database.
+        console.log('Syncing products to the database...');
 
         // Create a Set of all product codes from the incoming CSV for efficient lookup.
         const allIncomingCodes = new Set(parentProductsData.map(p => p.code));
 
         // Step 5a: Deactivate products that exist in the database but are NOT in the latest CSV sync.
-        const updateResult = await productsCollection.updateMany(
-            { code: { $nin: Array.from(allIncomingCodes) }, active: { $ne: false } },
-            { $set: { active: false, updatedAt: new Date() } }
-        );
+        const deactivated = await products.deactivateMissing([...allIncomingCodes]);
 
-        if (updateResult.modifiedCount > 0) {
-            console.log(`Marked ${updateResult.modifiedCount} products as inactive.`);
+        if (deactivated > 0) {
+            console.log(`Marked ${deactivated} products as inactive.`);
         }
 
         // Step 5b: Perform a bulk write operation to insert new products and update existing ones.
@@ -235,21 +230,8 @@ const processPnvProductExport = async (columnMapping = productMapping) => {
         let updated = 0;
 
         if (parentProductsData.length > 0) {
-            const bulkOps = parentProductsData.map(product => ({
-                updateOne: {
-                    filter: { code: product.code },
-                    update: {
-                        $set: { ...product, active: true, updatedAt: new Date() },
-                        $setOnInsert: { createdAt: new Date() }
-                    },
-                    upsert: true
-                }
-            }));
-
-            const bulkResult = await productsCollection.bulkWrite(bulkOps);
-            created = bulkResult.upsertedCount;
-            updated = bulkResult.modifiedCount;
-            console.log(`Successfully synced products to MongoDB.`);
+            ({ created, updated } = await products.upsertByCode(parentProductsData));
+            console.log(`Successfully synced products.`);
             console.log(`- ${created} products created.`);
             console.log(`- ${updated} products updated.`);
         } else {
@@ -260,7 +242,7 @@ const processPnvProductExport = async (columnMapping = productMapping) => {
             totalProcessed: parentProductsData.length,
             created,
             updated,
-            deactivated: updateResult.modifiedCount,
+            deactivated,
         };
 
     } catch (error) {

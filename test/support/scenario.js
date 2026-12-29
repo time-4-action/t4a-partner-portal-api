@@ -19,6 +19,16 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const byJson = (a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
 
 let base;
+async function quiet() {
+    let last;
+    for (;;) {
+        await sleep(60);
+        const now = JSON.stringify(await Promise.all(['export_configs', 'partner_activity', 'activity_log'].map((c) => backend.dump(c))));
+        if (now === last) return;
+        last = now;
+    }
+}
+
 async function call(method, url, { as, key, headers = {}, body } = {}) {
     const res = await fetch(base + url, {
         method, redirect: 'manual',
@@ -26,7 +36,7 @@ async function call(method, url, { as, key, headers = {}, body } = {}) {
         body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body)
     });
     const text = await res.text();
-    if (url.includes('/custom-export/')) await sleep(50); // the activity rollup is written after the answer
+    if (url.includes('/custom-export/')) await quiet(); // the activity rollup and access list are written after the answer
     const type = res.headers.get('content-type') || '';
     return {
         status: res.status,

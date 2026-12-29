@@ -1,6 +1,5 @@
 const Anthropic = require('@anthropic-ai/sdk');
-const { getDb } = require('../db/mongo.service');
-const { ObjectId } = require('mongodb');
+const { aiRuns, categories, products, externalProducts } = require('../../repositories');
 const { logAiUsage } = require('./analytics.service');
 
 const API_KEY = process.env.ANTHROPIC_API_KEY;
@@ -16,7 +15,6 @@ const BATCH_SIZE = 30;
 // the user can see batches advancing instead of a silent background job. The key is the
 // exportId for the Patrik catalogue, and `<exportId>:<feedId>` for an Own Source feed, so a
 // feed run never clobbers the catalogue run's progress for the same category set.
-const RUNS_COLLECTION = 'ai_categorization_runs';
 
 /** Run-progress key for one feed categorized against one category set. */
 const feedRunKey = (exportId, feedId) => `${exportId}:${feedId}`;
@@ -29,11 +27,7 @@ const feedRunKey = (exportId, feedId) => `${exportId}:${feedId}`;
  */
 async function setRunProgress(runKey, patch) {
     try {
-        await getDb().collection(RUNS_COLLECTION).updateOne(
-            { exportId: runKey.toString() },
-            { $set: { ...patch, updatedAt: new Date() } },
-            { upsert: true }
-        );
+        await aiRuns.setProgress(runKey.toString(), { ...patch, updatedAt: new Date() });
     } catch (e) {
         console.error('Failed to record AI run progress:', e.message);
     }
@@ -41,11 +35,7 @@ async function setRunProgress(runKey, patch) {
 
 /** Latest categorization run for a run key, or null if it has never run. */
 async function getRunStatus(runKey) {
-    const run = await getDb().collection(RUNS_COLLECTION).findOne(
-        { exportId: runKey.toString() },
-        { projection: { _id: 0 } }
-    );
-    return run || null;
+    return aiRuns.find(runKey.toString());
 }
 
 // Structured-outputs JSON schema (output_config.format) — the response is guaranteed to parse
@@ -133,13 +123,8 @@ If you are unsure, use the ID for "Ostalo" or a similar general category if avai
  */
 async function identifyProductCategories(exportId) {
     try {
-        const db = getDb();
-        const productsCollection = db.collection('products');
-        const categoriesCollection = db.collection('categories');
-
-        // 1. Fetch valid categories for the given exportId from MongoDB
-        const categoriesCursor = categoriesCollection.find({exportId: exportId.toString()});
-        const validCategories = await categoriesCursor.toArray();
+        // 1. Fetch the categories to choose from
+        const validCategories = await categories.listBySet(exportId.toString());
 
         if (validCategories.length === 0) {
             console.warn(`No categories found for exportId: "${exportId}". Skipping categorization.`);
@@ -152,9 +137,7 @@ async function identifyProductCategories(exportId) {
         }
 
         // 2. Find products that do NOT have a category for this exportId yet
-        const productsToCategorize = await productsCollection.find({
-            'ai_categories.exportId': { $ne: exportId }
-        }).toArray();
+        const productsToCategorize = await products.listWithoutAiCategory(exportId);
 
         if (productsToCategorize.length === 0) {
             console.log(`No new products to categorize for exportId "${exportId}". All products are up to date.`);
@@ -187,32 +170,19 @@ async function identifyProductCategories(exportId) {
             const { results: batchResults, error: batchError } = await processBatch(batch, categoriesForPrompt, exportId);
             if (batchError) lastError = batchError;
 
-            const bulkOps = batchResults.map(result => {
+            const entries = batchResults.map(result => {
                 const categoryName = categoryMap.get(String(result.catId));
                 if (!categoryName) {
                     console.warn(`Warning: Category ID ${result.catId} not found for product code ${result.code}. Skipping.`);
                     return null;
                 }
-                return {
-                    updateOne: {
-                        filter: { code: result.code },
-                        update: {
-                            $addToSet: {
-                                ai_categories: {
-                                    exportId: exportId,
-                                    categoryId: result.catId,
-                                    categoryName: categoryName
-                                }
-                            }
-                        }
-                    }
-                };
-            }).filter(op => op !== null);
+                return { code: result.code, category: { exportId, categoryId: result.catId, categoryName } };
+            }).filter(entry => entry !== null);
 
-            if (bulkOps.length > 0) {
-                await productsCollection.bulkWrite(bulkOps);
-                totalCategorized += bulkOps.length;
-                console.log(`Batch ${batchNum}/${totalBatches} saved — ${bulkOps.length} products written to DB.`);
+            if (entries.length > 0) {
+                await products.addAiCategories(entries);
+                totalCategorized += entries.length;
+                console.log(`Batch ${batchNum}/${totalBatches} saved — ${entries.length} products written to DB.`);
             } else {
                 console.log(`Batch ${batchNum}/${totalBatches} — no valid results to save.`);
             }
@@ -249,8 +219,6 @@ async function identifyProductCategories(exportId) {
 /*  Own Source feeds — the same categorization over `external_products`         */
 /* -------------------------------------------------------------------------- */
 
-const EXTERNAL_COLLECTION = 'external_products';
-
 /** Strips tags/entities from supplier HTML so the model gets prose, not markup. */
 function textFromHtml(html) {
     return String(html || '')
@@ -280,36 +248,6 @@ function compactFeedProduct(p) {
 }
 
 /**
- * Mongo `$expr` for "this row still needs categorizing for `exportId`". A row qualifies when it
- * has no entry for the set at all, or its entry is stale — written against a different
- * `contentHash` (the supplier renamed / re-described / re-tagged it since we last asked).
- * A `manual: true` entry is a partner's own override and is NEVER re-categorized.
- */
-function needsCategorizationExpr(exportId) {
-    return {
-        $not: {
-            $in: [true, {
-                $map: {
-                    input: { $ifNull: ['$ai_categories', []] },
-                    as: 'c',
-                    in: {
-                        $and: [
-                            { $eq: ['$$c.exportId', exportId] },
-                            {
-                                $or: [
-                                    { $eq: ['$$c.manual', true] },
-                                    { $eq: ['$$c.contentHash', '$contentHash'] }
-                                ]
-                            }
-                        ]
-                    }
-                }
-            }]
-        }
-    };
-}
-
-/**
  * Categorizes ONE Own Source feed against ONE category set, persisting the result on each
  * `external_products` row as an `ai_categories` entry (the same shape Patrik products use, plus
  * the `contentHash` the decision was made against).
@@ -324,10 +262,7 @@ function needsCategorizationExpr(exportId) {
 async function identifyFeedProductCategories(feedId, exportId) {
     const runKey = feedRunKey(exportId, feedId);
     try {
-        const db = getDb();
-        const externalCollection = db.collection(EXTERNAL_COLLECTION);
-
-        const validCategories = await db.collection('categories').find({ exportId: exportId.toString() }).toArray();
+        const validCategories = await categories.listBySet(exportId.toString());
         if (validCategories.length === 0) {
             const now = new Date();
             const error = 'No categories defined for this category set — add categories first.';
@@ -338,9 +273,7 @@ async function identifyFeedProductCategories(feedId, exportId) {
             return { feedId, exportId, productsFound: 0, productsCategorized: 0, error };
         }
 
-        const productsToCategorize = await externalCollection
-            .find({ feedId, $expr: needsCategorizationExpr(exportId) })
-            .toArray();
+        const productsToCategorize = await externalProducts.listNeedingAiCategory(feedId, exportId);
 
         if (productsToCategorize.length === 0) {
             const now = new Date();
@@ -374,10 +307,10 @@ async function identifyFeedProductCategories(feedId, exportId) {
             );
             if (batchError) lastError = batchError;
 
-            // Two ops per product, ORDERED: `$pull` the previous entry for this set, then `$push`
-            // the new one. `$addToSet` (the Patrik path) would append a second entry whenever the
-            // model changes its mind, which for a re-categorized feed row is the normal case.
-            const bulkOps = [];
+            // Replaces the previous entry for this set. Adding only (the Patrik path) would leave a
+            // second entry whenever the model changes its mind, which for a re-categorized feed row
+            // is the normal case.
+            const entries = [];
             for (const result of batchResults) {
                 const categoryName = categoryMap.get(String(result.catId));
                 if (!categoryName) {
@@ -385,32 +318,14 @@ async function identifyFeedProductCategories(feedId, exportId) {
                     continue;
                 }
                 if (!hashByCode.has(result.code)) continue; // model echoed a code we didn't send
-                const filter = { feedId, code: result.code };
-                bulkOps.push(
-                    { updateOne: { filter, update: { $pull: { ai_categories: { exportId } } } } },
-                    {
-                        updateOne: {
-                            filter,
-                            update: {
-                                $push: {
-                                    ai_categories: {
-                                        exportId,
-                                        categoryId: result.catId,
-                                        categoryName,
-                                        contentHash: hashByCode.get(result.code),
-                                        at: new Date()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                );
+                entries.push({
+                    code: result.code,
+                    category: { exportId, categoryId: result.catId, categoryName, contentHash: hashByCode.get(result.code), at: new Date() }
+                });
             }
 
-            if (bulkOps.length) {
-                await externalCollection.bulkWrite(bulkOps, { ordered: true });
-                totalCategorized += bulkOps.length / 2;
-            }
+            await externalProducts.replaceAiCategories(feedId, entries);
+            totalCategorized += entries.length;
 
             await setRunProgress(runKey, {
                 batch: batchNum,
@@ -468,13 +383,8 @@ async function ensureFeedCategorized(feedId, exportId) {
  */
 async function getCategoryNameForProductCode(productCode, exportId) {
     try {
-        const db = getDb();
-        const product = await db.collection('products').findOne(
-            { code: productCode },
-            { projection: { ai_categories: 1 } }
-        );
-
-        const categoryInfo = product?.ai_categories?.find(cat => cat.exportId === exportId);
+        const assigned = await products.findAiCategories(productCode);
+        const categoryInfo = assigned?.find(cat => cat.exportId === exportId);
 
         return categoryInfo ? categoryInfo.categoryName : null;
     } catch (error) {
@@ -494,10 +404,7 @@ async function getCategoryNameForProductCode(productCode, exportId) {
  * @returns {Promise<{results: Array<{code: string, categoryId: string, categoryName: string}>}>}
  */
 async function categorizeExternalProducts(exportId, products) {
-    const db = getDb();
-    const categoriesCollection = db.collection('categories');
-
-    const validCategories = await categoriesCollection.find({ exportId: exportId.toString() }).toArray();
+    const validCategories = await categories.listBySet(exportId.toString());
 
     if (validCategories.length === 0) {
         throw new Error(`No categories found for exportId "${exportId}".`);
@@ -535,11 +442,7 @@ async function categorizeExternalProducts(exportId, products) {
  * @returns {Promise<number>} runs marked
  */
 async function failInterruptedCategorizationRuns() {
-    const result = await getDb().collection(RUNS_COLLECTION).updateMany(
-        { status: 'running' },
-        { $set: { status: 'failed', error: 'Interrupted — the portal restarted during this run. Run it again.', updatedAt: new Date() } }
-    );
-    return result.modifiedCount || 0;
+    return aiRuns.failRunning('Interrupted — the portal restarted during this run. Run it again.');
 }
 
 module.exports = {

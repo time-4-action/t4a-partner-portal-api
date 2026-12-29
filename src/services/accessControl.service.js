@@ -1,31 +1,14 @@
-const { getDb } = require('./db/mongo.service');
-const { ObjectId } = require('mongodb');
-
-const COLLECTION_NAME = 'export_configs';
+const { exportConfigs } = require('../repositories');
+const { isValidId } = require('../utils/ids');
 
 /**
  * Grants access to an export for a grantee email.
  * The grantee's Auth0 sub is filled lazily on first access.
  */
 const grantAccess = async (exportId, granteeEmail, grantorSub) => {
-    if (!ObjectId.isValid(exportId)) {
+    if (!isValidId(exportId)) {
         const error = new Error('Invalid ID format');
         error.code = 'INVALID_ID';
-        throw error;
-    }
-
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-
-    // Check if already granted
-    const existing = await collection.findOne({
-        _id: new ObjectId(exportId),
-        'accessList.email': granteeEmail
-    });
-
-    if (existing) {
-        const error = new Error('Access already granted to this user');
-        error.code = 'DUPLICATE_ACCESS';
         throw error;
     }
 
@@ -36,12 +19,14 @@ const grantAccess = async (exportId, granteeEmail, grantorSub) => {
         grantedBy: grantorSub
     };
 
-    const result = await collection.updateOne(
-        { _id: new ObjectId(exportId) },
-        { $push: { accessList: entry } }
-    );
+    const outcome = await exportConfigs.addAccess(exportId, entry);
 
-    if (result.matchedCount === 0) {
+    if (outcome === 'duplicate') {
+        const error = new Error('Access already granted to this user');
+        error.code = 'DUPLICATE_ACCESS';
+        throw error;
+    }
+    if (outcome === 'missing') {
         const error = new Error('Export configuration not found');
         error.code = 'NOT_FOUND';
         throw error;
@@ -54,21 +39,13 @@ const grantAccess = async (exportId, granteeEmail, grantorSub) => {
  * Revokes access for a grantee email.
  */
 const revokeAccess = async (exportId, granteeEmail) => {
-    if (!ObjectId.isValid(exportId)) {
+    if (!isValidId(exportId)) {
         const error = new Error('Invalid ID format');
         error.code = 'INVALID_ID';
         throw error;
     }
 
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-
-    const result = await collection.updateOne(
-        { _id: new ObjectId(exportId) },
-        { $pull: { accessList: { email: granteeEmail } } }
-    );
-
-    if (result.matchedCount === 0) {
+    if (!await exportConfigs.removeAccess(exportId, granteeEmail)) {
         const error = new Error('Export configuration not found');
         error.code = 'NOT_FOUND';
         throw error;
@@ -81,19 +58,13 @@ const revokeAccess = async (exportId, granteeEmail) => {
  * Lists all access entries for an export.
  */
 const listAccess = async (exportId) => {
-    if (!ObjectId.isValid(exportId)) {
+    if (!isValidId(exportId)) {
         const error = new Error('Invalid ID format');
         error.code = 'INVALID_ID';
         throw error;
     }
 
-    const db = getDb();
-    const collection = db.collection(COLLECTION_NAME);
-
-    const config = await collection.findOne(
-        { _id: new ObjectId(exportId) },
-        { projection: { accessList: 1 } }
-    );
+    const config = await exportConfigs.findById(exportId);
 
     if (!config) {
         const error = new Error('Export configuration not found');

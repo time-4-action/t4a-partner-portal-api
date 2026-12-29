@@ -14,11 +14,7 @@ if (process.env.NODE_ENV === 'development') {
 console.log(`App Started (${process.env.NODE_ENV})`);
 
 const { app } = require('./src/app');
-const { connectToDb } = require('./src/services/db/mongo.service');
-const { ensureIndexesAndMigrate } = require('./src/services/customExport.service');
-const { ensureIndexes: ensureShopifyIndexes } = require('./src/services/shopify/shopifyConnection.service');
-const { ensureIndexes: ensureExternalIndexes } = require('./src/services/external/ownSource.service');
-const { ensureIndexes: ensureActivityIndexes } = require('./src/services/activity.service');
+const { database, exportConfigs } = require('./src/repositories');
 const externalScheduler = require('./src/services/external/externalScheduler.service');
 const pnvScheduler = require('./src/services/pnv/pnvScheduler.service');
 const shopifyPendingCleanup = require('./src/services/shopify/pendingCleanup.service');
@@ -29,12 +25,9 @@ const PORT = process.env.PORT || 3000;
 
 const startServer = async () => {
 
-  await connectToDb();
-  await ensureIndexesAndMigrate();
-  await ensureShopifyIndexes();
-  await ensureExternalIndexes();
-  await ensureActivityIndexes();
-  await pnvScheduler.ensureIndexes();
+  await database.connect();
+  await database.prepare();
+  await exportConfigs.backfillOwners();
 
   // Runs execute in this process, so any still marked running died with the previous one
   // (a deploy or a crash mid-run). Close them before serving, or they spin for ever and the

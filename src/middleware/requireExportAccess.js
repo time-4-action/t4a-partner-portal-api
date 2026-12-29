@@ -1,7 +1,5 @@
-const { getDb } = require('../services/db/mongo.service');
-const { ObjectId } = require('mongodb');
-
-const COLLECTION_NAME = 'export_configs';
+const { exportConfigs } = require('../repositories');
+const { isValidId } = require('../utils/ids');
 
 /**
  * Middleware that verifies the requester has access to the export at req.params.id.
@@ -17,15 +15,13 @@ const COLLECTION_NAME = 'export_configs';
 async function requireExportAccess(req, res, next) {
     const id = req.params.id;
 
-    if (!ObjectId.isValid(id)) {
+    if (!isValidId(id)) {
         return res.status(400).json({ message: 'Invalid export ID' });
     }
 
     let config;
     try {
-        const db = getDb();
-        const collection = db.collection(COLLECTION_NAME);
-        config = await collection.findOne({ _id: new ObjectId(id), isActive: true });
+        config = await exportConfigs.findActiveById(id);
     } catch (err) {
         return res.status(500).json({ message: 'Server error' });
     }
@@ -60,13 +56,7 @@ async function requireExportAccess(req, res, next) {
     if (isOwner || inAccessListBySub || inAccessListByEmail) {
         // Lazy-fill sub for email-only access entries
         if (inAccessListByEmail && !inAccessListBySub && sub) {
-            try {
-                const db = getDb();
-                db.collection(COLLECTION_NAME).updateOne(
-                    { _id: new ObjectId(id), 'accessList.email': email, 'accessList.sub': null },
-                    { $set: { 'accessList.$.sub': sub } }
-                ).catch(() => {});
-            } catch (_) {}
+            exportConfigs.claimAccess(id, email, sub).catch(() => {});
         }
         req.exportConfig = config;
         return next();
