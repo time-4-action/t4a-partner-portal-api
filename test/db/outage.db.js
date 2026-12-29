@@ -94,8 +94,9 @@ test('writes interrupted by an outage are complete or absent, and work again aft
     const rows = (n) => Array.from({ length: 50 }, (_, i) => ({ sku: `S${n}-${i}`, parentCode: `P${n}`, state: 'synced' }));
     for (let i = 0; i < TIMES; i++) {
         const writes = [productMap.upsertMany(STORE, rows(i)), products.upsertByCode([{ code: `C${i}`, product_name: 'x' }])];
-        setTimeout(cut, i % 8);
-        await inTime(Promise.allSettled(writes), `write ${i + 1} of ${TIMES}`);
+        // The writes may be done before the cut; the next step starts once the driver has noticed it.
+        const noticed = new Promise((r) => { setTimeout(() => { cut(); setTimeout(r, 20); }, i % 8); });
+        await inTime(Promise.allSettled([...writes, noticed]), `write ${i + 1} of ${TIMES}`);
     }
     await poolWorks();
     const stored = await sql`SELECT parent_code, count(*)::int AS n FROM shopify_product_map GROUP BY 1`;
