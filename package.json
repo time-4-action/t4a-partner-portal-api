@@ -20,7 +20,7 @@
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
     "test:db": "node --test --test-concurrency=4 --require ./test/support/network-guard.js \"test/db/*.db.js\"",
-    "test:db:mongo": "TEST_BACKEND=mongo node --test --test-concurrency=4 --require ./test/support/network-guard.js test/db/reads.db.js test/db/writes.db.js test/db/sync.db.js",
+    "test:db:mongo": "TEST_BACKEND=mongo node --test --test-concurrency=4 --require ./test/support/network-guard.js test/db/reads.db.js test/db/writes.db.js test/db/sync.db.js test/db/exportRules.db.js test/db/storeLinking.db.js test/db/storeSources.db.js",
     "start": "cross-env NODE_ENV=production node index.js",
     "dev": "cross-env NODE_ENV=development node index.js",
     "docs": "jsdoc2md src/**/*.js > README.md"
