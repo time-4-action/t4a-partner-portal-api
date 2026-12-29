@@ -33,9 +33,8 @@ before(async () => {
     issuer = `http://127.0.0.1:${idp.address().port}/`;
     process.env.AUTH0_ISSUER_BASE_URL = issuer;
     process.env.AUTH0_AUDIENCE = 'test-api';
-    process.env.MONGO_URI = 'mongodb://127.0.0.1:1/none';
-    // Only read while the modules load; nothing here reaches a real service.
-    for (const k of ['MONGO_DB_NAME', 'ANTHROPIC_API_KEY']) process.env[k] = 'test';
+    process.env.DATABASE_URL = 'postgres://127.0.0.1:1/none';
+    process.env.ANTHROPIC_API_KEY = 'test'; // only read while the modules load; nothing here reaches a real service
     const app = express();
     app.use(express.json());
     app.use('/api/export', require('../src/routes/export'));

@@ -23,10 +23,10 @@ suite('reads', {
             await http('GET', `/api/product/${id}`);
             await http('GET', `/api/product/${id}`, { key: FULL });
         }
-        await http('GET', `/api/product/tsv/${ID.setA}`);
-        await http('GET', '/api/product/tsv/none');
-        for (const set of [ID.setA, ID.setB, 'none']) await http('GET', `/api/product/with-ai-categories?exportId=${set}`);
-        await http('GET', '/api/product/with-ai-categories');
+        await http('GET', `/api/product/tsv/${ID.setA}`, { as: alice });
+        await http('GET', '/api/product/tsv/none', { as: alice });
+        for (const set of [ID.setA, ID.setB, 'none']) await http('GET', `/api/product/with-ai-categories?exportId=${set}`, { as: alice });
+        await http('GET', '/api/product/with-ai-categories', { as: alice });
     },
 
     async search({ http }) {
@@ -74,13 +74,13 @@ suite('reads', {
     },
 
     async 'category sets and categories'({ http }) {
-        await http('GET', '/api/export/exports');
+        await http('GET', '/api/export/exports', { as: alice });
         for (const id of [ID.setA, ID.setOff, product(999), 'nope']) {
-            await http('GET', `/api/export/exports/${id}`);
-            await http('GET', `/api/export/exports/${id}/ai-status`);
+            await http('GET', `/api/export/exports/${id}`, { as: alice });
+            await http('GET', `/api/export/exports/${id}/ai-status`, { as: alice });
         }
-        await http('GET', '/api/export/categories');
-        for (const id of [ID.setA, ID.setB, 'none']) await http('GET', `/api/export/categories/by-export/${id}`);
+        await http('GET', '/api/export/categories', { as: alice });
+        for (const id of [ID.setA, ID.setB, 'none']) await http('GET', `/api/export/categories/by-export/${id}`, { as: alice });
     },
 
     async 'own sources'({ http }) {

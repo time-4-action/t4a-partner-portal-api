@@ -2,7 +2,7 @@
  * Which Shopify variant each of our SKUs is in a store, and what was last pushed to it
  * (`shopify_product_map`), one row per connection and SKU.
  */
-const { sql, lock } = require('../db');
+const { sql, lock, retryRead } = require('../db');
 const { texts } = require('../db/table');
 const { shopify_product_map: table } = require('../db/tables');
 
@@ -20,7 +20,7 @@ const list = (connectionId) => table.find(of(connectionId));
 const listByState = (connectionId, state) => table.find(sql`${of(connectionId)} AND state = ${state}`);
 const listByShopifyProducts = (connectionId, productIds) => table.find(sql`${of(connectionId)} AND shopify_product_id = ANY(${texts(productIds)})`);
 
-/** Creates or changes one row per SKU. @returns {Promise<number>} rows written */
+/** Creates or changes one row per SKU. @returns {Promise<number>} rows written, also those that already were the same */
 async function upsertMany(connectionId, rows) {
     const { created, updated } = await table.writeByKey(rows.map((row) => ({
         key: row.sku, set: { ...row, connectionId: idOf(connectionId) }, defaults: { createdAt: new Date() }
@@ -46,8 +46,8 @@ const updateByParents = (connectionId, parentCodes, state, fields) => write(conn
 ));
 
 /** @returns {Promise<Array<{state:string|null, count:number}>>} */
-const countByState = (connectionId) => sql`
-    SELECT state, count(*)::int AS count FROM shopify_product_map WHERE ${of(connectionId)} GROUP BY state ORDER BY min(seq)`;
+const countByState = (connectionId) => retryRead(() => sql`
+    SELECT state, count(*)::int AS count FROM shopify_product_map WHERE ${of(connectionId)} GROUP BY state ORDER BY min(seq)`);
 
 /** @returns {Promise<number>} rows deleted */
 const removeBySkus = async (connectionId, skus) => (await write(connectionId, (tx) => table.remove(

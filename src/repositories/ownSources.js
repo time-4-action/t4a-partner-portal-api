@@ -1,5 +1,5 @@
 /** Partners' own product feeds (`own_sources`), one per `feedId`. */
-const { sql } = require('../db');
+const { sql, retryRead } = require('../db');
 const { json, withFields } = require('../db/table');
 const { own_sources: table } = require('../db/tables');
 
@@ -40,13 +40,13 @@ async function claimDue(now, lockedUntil, runningBy) {
 }
 
 /** Per partner: how many feeds, and the state of the last imported one. */
-const summariseByOwner = (subs) => sql`
+const summariseByOwner = (subs) => retryRead(() => sql`
     SELECT owner_sub AS "ownerSub", count(*)::int AS total, (count(*) FILTER (WHERE status = 'active'))::int AS active,
         max(last_import_at) AS "lastImportAt",
         (array_agg(doc #>> '{health,lastResult}' ORDER BY last_import_at DESC NULLS LAST, seq))[1] AS "lastResult",
         (array_agg(doc ->> 'ownerEmail' ORDER BY last_import_at DESC NULLS LAST, seq))[1] AS email
     FROM own_sources WHERE ${subs.length ? sql`owner_sub = ANY(${subs}::text[])` : sql`true`}
-    GROUP BY owner_sub ORDER BY max(last_import_at) DESC NULLS LAST, min(seq)`;
+    GROUP BY owner_sub ORDER BY max(last_import_at) DESC NULLS LAST, min(seq)`);
 
 module.exports = {
     insert: table.insert, findByFeedId, listByOwner, listAll, listFeedIdsForAiExport, update, remove, claimDue, summariseByOwner

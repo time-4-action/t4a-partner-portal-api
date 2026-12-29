@@ -15,7 +15,7 @@ const name = `t4a8_${process.pid}_${randomBytes(3).toString('hex')}`;
 function onPostgres() {
     const server = process.env.TEST_DATABASE_URL;
     if (!server) throw new Error('Set TEST_DATABASE_URL (a throwaway PostgreSQL server) to run the database tests.');
-    const postgres = require('postgres');
+    const postgres = require('postgres').default;
     const url = new URL(server);
     url.pathname = `/${name}`;
     process.env.DATABASE_URL = url.href;

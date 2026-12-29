@@ -1,4 +1,4 @@
-const { sql, lock } = require('./index');
+const { sql, lock, retryRead } = require('./index');
 const { encode, reader, columnText } = require('./document');
 const { newId } = require('../utils/ids');
 
@@ -40,10 +40,11 @@ function defineTable(name, dates = []) {
 
         /** @param only return just these fields */
         async find(where = sql`true`, { order = sql`seq`, limit, only, db = sql } = {}) {
-            const rows = await db`
+            const read = () => db`
                 SELECT id, ${only ? sql`doc_pick(doc, ${only}::text[])` : sql`doc`} AS doc
                 FROM ${sql(name)} WHERE ${where} ORDER BY ${order} ${limit === undefined ? sql`` : sql`LIMIT ${limit}`}`;
-            return rows.map(decode);
+            // A transaction is lost with its connection, so only a read of its own can run again.
+            return (await (db === sql ? retryRead(read) : read())).map(decode);
         },
 
         async findOne(where, options = {}) {

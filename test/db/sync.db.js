@@ -120,7 +120,7 @@ suite('sync', {
         await settled();
         record('started', (await syncConnectionsForFeed('feed_p7')).map((r) => r.shop));
         await settled();
-        await http('GET', '/api/export/exports/none/ai-status');
+        await http('GET', '/api/export/exports/none/ai-status', { as: alice });
     },
 
     async 'AI answers over the Sources API'({ http }) {

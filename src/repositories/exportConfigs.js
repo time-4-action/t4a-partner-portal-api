@@ -1,5 +1,5 @@
 /** Partners' export configurations with their owner, access list and API keys (`export_configs`). */
-const { sql } = require('../db');
+const { sql, retryRead } = require('../db');
 const { json } = require('../db/table');
 const { apiKeysOf } = require('./apiKeys');
 const { export_configs: table } = require('../db/tables');
@@ -68,10 +68,10 @@ const claimAccess = async (id, email, sub) => {
 /* ── Partner admin ── */
 
 /** @returns {Promise<Array<{ownerSub:string|null, count:number, email:string|null}>>} */
-const countByOwner = (subs) => sql`
+const countByOwner = (subs) => retryRead(() => sql`
     SELECT owner_sub AS "ownerSub", count(*)::int AS count, (array_agg(doc #>> '{owner,email}' ORDER BY seq))[1] AS email
     FROM export_configs WHERE ${subs.length ? sql`owner_sub = ANY(${subs}::text[])` : sql`true`}
-    GROUP BY owner_sub ORDER BY min(seq)`;
+    GROUP BY owner_sub ORDER BY min(seq)`);
 
 /** Owned by or shared with the partner, only the fields the admin shows. */
 async function listForPartner(sub) {

@@ -1,5 +1,5 @@
 /** The Time 4 Action catalogue (`products`), refreshed from PNV and keyed by `code`. */
-const { sql, lock } = require('../db');
+const { sql, lock, retryRead } = require('../db');
 const { json, texts } = require('../db/table');
 const {
     OVERVIEW_FIELDS, FACT_FIELDS, notSwitchedOff, isPublished, isNamed, byName, replaceAiCategory, clearAiCategories
@@ -78,7 +78,7 @@ async function addAiCategories(entries) {
 /** Every pricelist name in the active catalogue with one VAT rate and its latest start, newest first. */
 async function listPricelists() {
     // A catalogue has tens of thousands of entries but few different ones, so those are found first.
-    const rows = await sql`
+    const rows = await retryRead(() => sql`
         WITH lists AS (
             SELECT seq, on_variants, n, l FROM products,
                 (VALUES (false, '$.pricelist[*]'::jsonpath), (true, '$.child_products[*].pricelist[*]')) AS source(on_variants, entries),
@@ -94,7 +94,7 @@ async function listPricelists() {
             'valid_from', coalesce(max(valid_from #>> '{}' COLLATE "C") FILTER (WHERE doc_time(valid_from) IS NOT NULL), max(valid_from #>> '{}' COLLATE "C"))
         ) AS doc
         FROM entries GROUP BY name
-        ORDER BY max(doc_time(valid_from)) DESC NULLS LAST, max(valid_from #>> '{}' COLLATE "C") DESC NULLS LAST, min(place)`;
+        ORDER BY max(doc_time(valid_from)) DESC NULLS LAST, max(valid_from #>> '{}' COLLATE "C") DESC NULLS LAST, min(place)`);
     return rows.map((r) => table.read(r.doc));
 }
 

@@ -1,5 +1,5 @@
 /** Products imported from partners' own feeds (`external_products`), one per feed and `externalId`. */
-const { sql, lock } = require('../db');
+const { sql, lock, retryRead } = require('../db');
 const { json, texts, withFields } = require('../db/table');
 const { OVERVIEW_FIELDS, FACT_FIELDS, notSwitchedOff, isNamed, byName, replaceAiCategory, clearAiCategories } = require('./productQueries');
 const { external_products: table } = require('../db/tables');
@@ -35,7 +35,7 @@ const listPublished = (feedId) => table.find(sql`feed_id = ${feedId} AND active 
 const listByFeed = (feedId, limit) => table.find(sql`feed_id = ${feedId}`, { order: byName(), limit });
 
 async function countByFeed(feedId) {
-    const [{ count }] = await sql`SELECT count(*)::int FROM external_products WHERE feed_id = ${feedId}`;
+    const [{ count }] = await retryRead(() => sql`SELECT count(*)::int FROM external_products WHERE feed_id = ${feedId}`);
     return count;
 }
 

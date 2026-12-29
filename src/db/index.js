@@ -1,4 +1,4 @@
-const postgres = require('postgres');
+const postgres = require('postgres').default;
 const { MIGRATIONS } = require('./migrations');
 const { cleanText } = require('./document');
 
@@ -16,6 +16,8 @@ function getPool() {
         max: POOL_SIZE,
         idle_timeout: 60,
         connect_timeout: 10,
+        // The driver's own wait grows to 20 seconds, and it refuses every query until its next attempt.
+        backoff: (attempt) => Math.min(3 ** attempt / 100, 1),
         connection: { TimeZone: 'UTC' },
         onnotice: () => {},
         transform: { undefined: null },
@@ -27,6 +29,26 @@ function getPool() {
 /** The query tag. Values are always sent as parameters; fragments and `sql(name)` can be nested. */
 const sql = (first, ...rest) => getPool()(first, ...rest);
 sql.begin = (run) => getPool().begin(run);
+
+/** Node's and the driver's codes for a connection that is gone; the server's own are class 08 and 57P01 to 57P03. */
+const LOST = new Set(['CONNECTION_CLOSED', 'CONNECTION_DESTROYED', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE']);
+const isConnectionLost = (error) => LOST.has(error?.code) || /^(08...|57P0[123])$/.test(error?.code);
+
+/**
+ * Runs a read again when the connection was lost, for about two seconds in all. Only for reads: a write
+ * whose answer got lost may already be stored.
+ */
+async function retryRead(run) {
+    for (const wait of [100, 300, 600, 1000]) {
+        try {
+            return await run();
+        } catch (error) {
+            if (!isConnectionLost(error)) throw error;
+            await new Promise((resolve) => { setTimeout(resolve, wait); });
+        }
+    }
+    return run();
+}
 
 /** Serialises work on one subject across all processes, until the transaction ends. */
 const lock = (tx, subject) => tx`SELECT pg_advisory_xact_lock(hashtextextended(${`t4a-portal:${subject}`}, 0))`;
@@ -54,4 +76,4 @@ async function close() {
     await open?.end({ timeout: 5 });
 }
 
-module.exports = { sql, lock, applyMigrations, migrate, ping, close };
+module.exports = { POOL_SIZE, sql, retryRead, isConnectionLost, lock, applyMigrations, migrate, ping, close };

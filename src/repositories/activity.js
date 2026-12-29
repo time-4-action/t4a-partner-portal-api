@@ -1,5 +1,5 @@
 /** What partners did (`activity_log`) and one row per partner with the last activity (`partner_activity`). */
-const { sql } = require('../db');
+const { sql, retryRead } = require('../db');
 const { json } = require('../db/table');
 const { newId } = require('../utils/ids');
 const { activity_log: log, partner_activity: rollup } = require('../db/tables');
@@ -32,20 +32,20 @@ const listEvents = (ownerSub, limit, eventType) => log.find(
 );
 
 /** @returns {Promise<Array<{ownerSub:string, count:number}>>} */
-const countEventsByPartner = (eventType, since, subs) => sql`
+const countEventsByPartner = (eventType, since, subs) => retryRead(() => sql`
     SELECT owner_sub AS "ownerSub", count(*)::int AS count FROM activity_log
     WHERE ${ofPartners(subs)} AND event_type = ${eventType} AND happened_at >= ${since}
-    GROUP BY owner_sub ORDER BY min(seq)`;
+    GROUP BY owner_sub ORDER BY min(seq)`);
 
 /** Most frequent first. @returns {Promise<Array<{ownerSub:string, eventType:string, count:number}>>} */
-const countEventsByPartnerAndType = (subs) => sql`
+const countEventsByPartnerAndType = (subs) => retryRead(() => sql`
     SELECT owner_sub AS "ownerSub", event_type AS "eventType", count(*)::int AS count FROM activity_log
-    WHERE ${ofPartners(subs)} GROUP BY owner_sub, event_type ORDER BY count(*) DESC, min(seq)`;
+    WHERE ${ofPartners(subs)} GROUP BY owner_sub, event_type ORDER BY count(*) DESC, min(seq)`);
 
 /** Most frequent first. @returns {Promise<Array<{resourceId:string|null, count:number}>>} */
-const topResources = (ownerSub, eventType, since, limit) => sql`
+const topResources = (ownerSub, eventType, since, limit) => retryRead(() => sql`
     SELECT doc ->> 'resourceId' AS "resourceId", count(*)::int AS count FROM activity_log
     WHERE owner_sub = ${ownerSub} AND event_type = ${eventType} AND happened_at >= ${since}
-    GROUP BY 1 ORDER BY count(*) DESC, min(seq) LIMIT ${limit}`;
+    GROUP BY 1 ORDER BY count(*) DESC, min(seq) LIMIT ${limit}`);
 
 module.exports = { insert: log.insert, touch, findPartner, listPartners, listEvents, countEventsByPartner, countEventsByPartnerAndType, topResources };

@@ -2,7 +2,7 @@
  * Connected Shopify stores (`shopify_connections`), one per owner and shop; a store waiting to be
  * claimed has no owner. Tokens are stored as the app encrypted them and pass through untouched.
  */
-const { sql, lock } = require('../db');
+const { sql, lock, retryRead } = require('../db');
 const { json, withFields } = require('../db/table');
 const { newId } = require('../utils/ids');
 const { apiKeysOf } = require('./apiKeys');
@@ -96,14 +96,14 @@ const unlinkFeed = (feedId) => onSeveral(async (tx) => {
 });
 
 /** Per partner: how many stores, and the state of the last synced one. */
-const summariseByOwner = (subs) => sql`
+const summariseByOwner = (subs) => retryRead(() => sql`
     SELECT owner_sub AS "ownerSub", count(*)::int AS total, (count(*) FILTER (WHERE status = 'active'))::int AS active,
         max(last_sync_at) AS "lastSyncAt",
         (array_agg(doc ->> 'lastSyncStatus' ORDER BY last_sync_at DESC NULLS LAST, seq))[1] AS "lastSyncStatus",
         (array_agg(doc ->> 'ownerEmail' ORDER BY last_sync_at DESC NULLS LAST, seq))[1] AS email
     FROM shopify_connections
     WHERE status IS DISTINCT FROM 'uninstalled' AND ${subs.length ? sql`owner_sub = ANY(${subs}::text[])` : sql`true`}
-    GROUP BY owner_sub ORDER BY max(last_sync_at) DESC NULLS LAST, min(seq)`;
+    GROUP BY owner_sub ORDER BY max(last_sync_at) DESC NULLS LAST, min(seq)`);
 
 module.exports = {
     findById: table.findById, findByOwnerAndShop, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop,

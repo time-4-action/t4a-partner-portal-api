@@ -15,7 +15,7 @@
   "type": "commonjs",
   "main": "index.js",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
@@ -39,7 +39,7 @@
     "express-handlebars": "^8.0.3",
     "express-oauth2-jwt-bearer": "^1.7.4",
     "mongodb": "^7.0.0",
-    "postgres": "^3.4.9",
+    "postgres": "4.4.0",
     "posthog-node": "^5.21.0"
   },
   "devDependencies": {

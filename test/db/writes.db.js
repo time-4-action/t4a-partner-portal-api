@@ -29,40 +29,40 @@ const pickFirst = (request) => {
 suite('writes', {
     async 'categories and category sets'({ http, call, record }) {
         const root = '/api/export/categories';
-        await http('POST', root, { body: { exportId: ID.setA, label: '  New  ' } });
-        await http('POST', root, { body: { exportId: ID.setA } });
-        await http('POST', `${root}/import`, { body: { exportId: ID.setB, categories: [{ label: 'One' }, { label: ' ' }, null, { label: 'Two / Three' }] } });
-        await http('POST', `${root}/import`, { body: { exportId: ID.setB, categories: [{}] } });
-        await http('PUT', `${root}/${ID.catFoil}`, { body: { label: ' Foils 2 ' } });
-        await http('PUT', `${root}/${product(999)}`, { body: { label: 'x' } });
-        await http('PUT', `${root}/nope`, { body: { label: 'x' } });
-        await http('DELETE', `${root}/${ID.catLower}`);
-        await http('DELETE', `${root}/${ID.catLower}`);
-        await http('DELETE', `${root}/nope`);
-        await http('DELETE', `${root}/by-export/${ID.setB}`);
-        await http('DELETE', `${root}/by-export/none`);
-        await http('GET', `${root}/by-export/${ID.setA}`);
+        await http('POST', root, { as: alice, body: { exportId: ID.setA, label: '  New  ' } });
+        await http('POST', root, { as: alice, body: { exportId: ID.setA } });
+        await http('POST', `${root}/import`, { as: alice, body: { exportId: ID.setB, categories: [{ label: 'One' }, { label: ' ' }, null, { label: 'Two / Three' }] } });
+        await http('POST', `${root}/import`, { as: alice, body: { exportId: ID.setB, categories: [{}] } });
+        await http('PUT', `${root}/${ID.catFoil}`, { as: alice, body: { label: ' Foils 2 ' } });
+        await http('PUT', `${root}/${product(999)}`, { as: alice, body: { label: 'x' } });
+        await http('PUT', `${root}/nope`, { as: alice, body: { label: 'x' } });
+        await http('DELETE', `${root}/${ID.catLower}`, { as: alice });
+        await http('DELETE', `${root}/${ID.catLower}`, { as: alice });
+        await http('DELETE', `${root}/nope`, { as: alice });
+        await http('DELETE', `${root}/by-export/${ID.setB}`, { as: alice });
+        await http('DELETE', `${root}/by-export/none`, { as: alice });
+        await http('GET', `${root}/by-export/${ID.setA}`, { as: alice });
         const sets = '/api/export/exports';
-        const made = await call('POST', sets, { body: { name: ' Fresh ', aiCategorizationEnabled: true } });
+        const made = await call('POST', sets, { as: alice, body: { name: ' Fresh ', aiCategorizationEnabled: true } });
         record('created set', made);
-        await http('POST', sets, { body: { name: 'Nulls', description: null, roles: null, users: ['a'] } });
-        await http('POST', sets, { body: { name: ' ' } });
-        await http('PUT', `${sets}/${ID.setA}`, { body: { description: null, aiCategorizationEnabled: false, extra: 1 } });
-        await http('PUT', `${sets}/${ID.setB}`, { body: { name: 'B', roles: ['r'], users: [] } });
-        await http('PUT', `${sets}/${ID.setB}`, { body: {} });
-        await http('PUT', `${sets}/${product(999)}`, { body: { name: 'x' } });
-        await http('DELETE', `${sets}/${ID.setOff}`);
-        await http('DELETE', `${sets}/${ID.setOff}`);
-        await http('DELETE', `${sets}/nope`);
-        await http('GET', sets);
+        await http('POST', sets, { as: alice, body: { name: 'Nulls', description: null, roles: null, users: ['a'] } });
+        await http('POST', sets, { as: alice, body: { name: ' ' } });
+        await http('PUT', `${sets}/${ID.setA}`, { as: alice, body: { description: null, aiCategorizationEnabled: false, extra: 1 } });
+        await http('PUT', `${sets}/${ID.setB}`, { as: alice, body: { name: 'B', roles: ['r'], users: [] } });
+        await http('PUT', `${sets}/${ID.setB}`, { as: alice, body: {} });
+        await http('PUT', `${sets}/${product(999)}`, { as: alice, body: { name: 'x' } });
+        await http('DELETE', `${sets}/${ID.setOff}`, { as: alice });
+        await http('DELETE', `${sets}/${ID.setOff}`, { as: alice });
+        await http('DELETE', `${sets}/nope`, { as: alice });
+        await http('GET', sets, { as: alice });
     },
 
     async 'AI category on a product'({ http }) {
         const root = '/api/product';
         const body = { exportId: ID.setA, categoryId: ID.catFoil, categoryName: 'Foils' };
-        for (const id of [product(1), product(2), product(3), product(17), external(1), product(999), 'nope']) await http('PUT', `${root}/${id}/ai-category`, { body });
-        await http('PUT', `${root}/${product(1)}/ai-category`, { body: { exportId: ID.setA } });
-        for (const id of [product(17), product(6), external(3), product(999), 'nope']) await http('DELETE', `${root}/${id}/ai-category/${ID.setA}`);
+        for (const id of [product(1), product(2), product(3), product(17), external(1), product(999), 'nope']) await http('PUT', `${root}/${id}/ai-category`, { as: alice, body });
+        await http('PUT', `${root}/${product(1)}/ai-category`, { as: alice, body: { exportId: ID.setA } });
+        for (const id of [product(17), product(6), external(3), product(999), 'nope']) await http('DELETE', `${root}/${id}/ai-category/${ID.setA}`, { as: alice });
         await http('DELETE', `${root}/ai-categories/export/${ID.setB}`);
         await http('DELETE', `${root}/ai-categories/export/none`);
         await http('GET', `${root}/with-ai-categories?exportId=${ID.setA}`);
@@ -273,8 +273,8 @@ suite('writes', {
         world.ai = () => { throw new Error('model down'); };
         record('model down', await ai.identifyProductCategories(ID.setB));
         record('feed, model down', await ai.ensureFeedCategorized('feed_other', ID.setB));
-        await http('GET', `/api/export/exports/${ID.setA}/ai-status`);
-        await http('GET', `/api/export/exports/${ID.setB}/ai-status`);
+        await http('GET', `/api/export/exports/${ID.setA}/ai-status`, { as: alice });
+        await http('GET', `/api/export/exports/${ID.setB}/ai-status`, { as: alice });
         world.ai = pickFirst;
         await http('POST', `${root}/categorize`, { key: FULL, body: { exportId: ID.setA, products: [{ code: 'x', name: 'X' }] } });
         await http('POST', `${root}/categorize`, { key: FULL, body: { exportId: 'none', products: [{ code: 'x', name: 'X' }] } });
