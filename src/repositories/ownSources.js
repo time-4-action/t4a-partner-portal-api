@@ -33,7 +33,7 @@ async function claimDue(now, lockedUntil, runningBy) {
             SELECT id FROM own_sources
             WHERE schedule_enabled AND status IN ('active', 'error') AND next_run_at <= ${now}
                 AND (locked_until IS NULL OR locked_until <= ${now})
-            ORDER BY next_run_at, seq LIMIT 1 FOR UPDATE
+            ORDER BY next_run_at, seq LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         RETURNING id, doc`;
     return row ? { _id: row.id, ...table.read(row.doc) } : null;

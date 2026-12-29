@@ -77,24 +77,24 @@ async function addAiCategories(entries) {
 
 /** Every pricelist name in the active catalogue with one VAT rate and its latest start, newest first. */
 async function listPricelists() {
+    // A catalogue has tens of thousands of entries but few different ones, so those are found first.
     const rows = await sql`
         WITH lists AS (
-            SELECT seq, 0 AS variant, n, l FROM products, jsonb_array_elements(doc_list(doc -> 'pricelist')) WITH ORDINALITY AS p(l, n)
+            SELECT seq, on_variants, n, l FROM products,
+                (VALUES (false, '$.pricelist[*]'::jsonpath), (true, '$.child_products[*].pricelist[*]')) AS source(on_variants, entries),
+                jsonb_path_query(doc, entries) WITH ORDINALITY AS p(l, n)
             WHERE active
-            UNION ALL
-            SELECT seq, v, n, l FROM products,
-                jsonb_array_elements(doc_list(doc -> 'child_products')) WITH ORDINALITY AS c(child, v),
-                jsonb_array_elements(doc_list(child -> 'pricelist')) WITH ORDINALITY AS p(l, n)
-            WHERE active
+        ), entries AS (
+            SELECT l -> 'name' AS name, l -> 'vat' AS vat, l -> 'valid_from' AS valid_from, min((seq, on_variants, n)) AS place
+            FROM lists WHERE l ->> 'name' IS NOT NULL GROUP BY 1, 2, 3
         )
         SELECT jsonb_build_object(
-            'name', l -> 'name',
-            'vat', coalesce(nullif((array_agg(l -> 'vat' ORDER BY seq, variant, n))[1], 'null'), '0'),
-            'valid_from', coalesce(max(l ->> 'valid_from' COLLATE "C") FILTER (WHERE doc_time(l -> 'valid_from') IS NOT NULL), max(l ->> 'valid_from' COLLATE "C"))
+            'name', name,
+            'vat', coalesce(nullif((array_agg(vat ORDER BY place))[1], 'null'), '0'),
+            'valid_from', coalesce(max(valid_from #>> '{}' COLLATE "C") FILTER (WHERE doc_time(valid_from) IS NOT NULL), max(valid_from #>> '{}' COLLATE "C"))
         ) AS doc
-        FROM lists WHERE l ->> 'name' IS NOT NULL
-        GROUP BY l -> 'name'
-        ORDER BY max(doc_time(l -> 'valid_from')) DESC NULLS LAST, max(l ->> 'valid_from' COLLATE "C") DESC NULLS LAST, min((seq, variant, n))`;
+        FROM entries GROUP BY name
+        ORDER BY max(doc_time(valid_from)) DESC NULLS LAST, max(valid_from #>> '{}' COLLATE "C") DESC NULLS LAST, min(place)`;
     return rows.map((r) => table.read(r.doc));
 }
 

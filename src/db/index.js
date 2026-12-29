@@ -30,19 +30,20 @@ sql.begin = (run) => getPool().begin(run);
 /** Serialises work on one subject across all processes, until the transaction ends. */
 const lock = (tx, subject) => tx`SELECT pg_advisory_xact_lock(hashtextextended(${`t4a-portal:${subject}`}, 0))`;
 
-/** Applies pending migrations. Safe with several processes starting at once. */
-async function migrate() {
-    await sql.begin(async (tx) => {
-        await tx`SELECT pg_advisory_xact_lock(hashtext('t4a-portal-migrate'))`;
-        await tx`CREATE TABLE IF NOT EXISTS schema_migrations (
-            version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
-        const [{ version }] = await tx`SELECT coalesce(max(version), 0)::int AS version FROM schema_migrations`;
-        for (let i = version; i < MIGRATIONS.length; i++) {
-            await tx.unsafe(MIGRATIONS[i]);
-            await tx`INSERT INTO schema_migrations (version) VALUES (${i + 1})`;
-        }
-    });
+/** Applies pending migrations inside the given transaction. */
+async function applyMigrations(tx) {
+    await tx`SELECT pg_advisory_xact_lock(hashtext('t4a-portal-migrate'))`;
+    await tx`CREATE TABLE IF NOT EXISTS schema_migrations (
+        version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`;
+    const [{ version }] = await tx`SELECT coalesce(max(version), 0)::int AS version FROM schema_migrations`;
+    for (let i = version; i < MIGRATIONS.length; i++) {
+        await tx.unsafe(MIGRATIONS[i]);
+        await tx`INSERT INTO schema_migrations (version) VALUES (${i + 1})`;
+    }
 }
+
+/** Safe with several processes starting at once. */
+const migrate = () => sql.begin(applyMigrations);
 
 const ping = () => sql`SELECT 1`;
 
@@ -52,4 +53,4 @@ async function close() {
     await open?.end({ timeout: 5 });
 }
 
-module.exports = { sql, lock, migrate, ping, close };
+module.exports = { sql, lock, applyMigrations, migrate, ping, close };
