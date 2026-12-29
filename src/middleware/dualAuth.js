@@ -1,6 +1,7 @@
 const jwtCheck = require('./auth0');
 const apiKeyService = require('../services/apiKey.service');
 const { touchLastActive } = require('../services/activity.service');
+const requireExportRole = require('./requireExportRole');
 
 /**
  * Dual-auth middleware: tries JWT first, falls back to API key.
@@ -21,8 +22,10 @@ async function dualAuth(req, res, next) {
                 email: payload.email
             };
             // Fire-and-forget: record last-active + emit a login event on session start.
-            touchLastActive(payload.sub, payload.email);
-            return next();
+            return requireExportRole(req, res, () => {
+                touchLastActive(payload.sub, payload.email);
+                next();
+            });
         });
     }
 
