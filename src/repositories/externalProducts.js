@@ -1,78 +1,86 @@
 /** Products imported from partners' own feeds (`external_products`), one per feed and `externalId`. */
-const { collection, oid } = require('./database');
-const { replaceAiCategory, clearAiCategories, OVERVIEW_FIELDS, FACT_FIELDS, NAMED } = require('./productQueries');
+const { sql, lock } = require('../db');
+const { json, texts, withFields } = require('../db/table');
+const { OVERVIEW_FIELDS, FACT_FIELDS, notSwitchedOff, isNamed, byName, replaceAiCategory, clearAiCategories } = require('./productQueries');
+const { external_products: table } = require('../db/tables');
 
-const col = () => collection('external_products');
+/** Everything that writes several products takes turns, so two writers never wait for each other's rows. */
+const WRITERS = table.name;
 
 /** @returns {Promise<{created:number, updated:number}>} */
-async function upsertMany(feedId, ownerSub, importRunId, docs) {
-    if (!docs.length) return { created: 0, updated: 0 };
-    const res = await col().bulkWrite(docs.map((d) => ({
-        updateOne: {
-            filter: { feedId, externalId: d.externalId },
-            update: { $set: { ...d, feedId, ownerSub, importRunId, importedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
-            upsert: true
-        }
-    })), { ordered: false });
-    return { created: res.upsertedCount || 0, updated: res.modifiedCount || 0 };
-}
+const upsertMany = (feedId, ownerSub, importRunId, docs) => table.writeByKey(docs.map((d) => ({
+    key: d.externalId, set: { ...d, feedId, ownerSub, importRunId, importedAt: new Date() }, defaults: { createdAt: new Date() }
+})), { column: 'external_id', within: sql`feed_id = ${feedId}`, subject: WRITERS });
 
 /** Changes the product and all its variants for everything the given run did not bring. */
 async function patchMissingFromRun(feedId, importRunId, patch, variantPatch) {
-    const res = await col().updateMany({ feedId, importRunId: { $ne: importRunId } }, [
-        { $set: { ...patch, child_products: { $map: { input: '$child_products', as: 'v', in: { $mergeObjects: ['$$v', variantPatch] } } }, importedAt: new Date() } }
-    ]);
-    return res.modifiedCount || 0;
+    return sql.begin(async (tx) => {
+        await lock(tx, WRITERS);
+        const { count } = await tx`
+            UPDATE external_products SET doc = ${withFields(sql`doc`, { ...patch, importedAt: new Date() })} || jsonb_build_object('child_products',
+                CASE WHEN jsonb_typeof(doc -> 'child_products') = 'array' THEN (
+                    SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(v) = 'object' THEN v ELSE '{}' END || ${json(variantPatch)} ORDER BY n), '[]')
+                    FROM jsonb_array_elements(doc -> 'child_products') WITH ORDINALITY AS t(v, n)
+                ) END)
+            WHERE feed_id = ${feedId} AND import_run_id IS DISTINCT FROM ${importRunId}`;
+        return count;
+    });
 }
 const zeroStockMissingFromRun = (feedId, runId) => patchMissingFromRun(feedId, runId, { stock_amount: 0 }, { stock_amount: 0 });
 const delistMissingFromRun = (feedId, runId) => patchMissingFromRun(feedId, runId, { published: false, active: false }, { published: false });
 
-const listPublished = (feedId) => col().find({ feedId, active: true, published: true }).toArray();
-const listByFeed = (feedId, limit) => col().find({ feedId }).sort({ product_name: 1 }).limit(limit).toArray();
-const countByFeed = (feedId) => col().countDocuments({ feedId });
+const byExternalId = () => sql`external_id, seq`;
 
-async function deleteByFeed(feedId) {
-    const res = await col().deleteMany({ feedId });
-    return res.deletedCount || 0;
+const listPublished = (feedId) => table.find(sql`feed_id = ${feedId} AND active AND published`, { order: byExternalId() });
+const listByFeed = (feedId, limit) => table.find(sql`feed_id = ${feedId}`, { order: byName(), limit });
+
+async function countByFeed(feedId) {
+    const [{ count }] = await sql`SELECT count(*)::int FROM external_products WHERE feed_id = ${feedId}`;
+    return count;
 }
+
+const deleteByFeed = (feedId) => sql.begin(async (tx) => {
+    await lock(tx, WRITERS);
+    return (await table.remove(sql`feed_id = ${feedId}`, { db: tx })).length;
+});
 
 /** Products of the given feeds plus any product already in the category set, in name order. */
-function listForOverview(exportId, feedIds) {
-    return col().find(
-        { active: { $ne: false }, $or: [...(feedIds.length ? [{ feedId: { $in: feedIds } }] : []), { 'ai_categories.exportId': exportId }] },
-        { projection: { ...OVERVIEW_FIELDS, feedId: 1, vendor: 1 } }
-    ).sort({ product_name: 1 }).toArray();
-}
+const listForOverview = (exportId, feedIds) => table.find(
+    sql`${notSwitchedOff()} AND (feed_id = ANY(${feedIds}::text[]) OR ai_set_ids @> ARRAY[${exportId}]::text[])`,
+    { order: byName(), only: [...OVERVIEW_FIELDS, 'feedId', 'vendor'] }
+);
 
-const findFirstNamed = (feedId) => col().findOne({ ...NAMED, feedId }, { sort: { product_name: 1 } });
-const listByCodes = (feedIds, codes) => col().find({ feedId: { $in: feedIds }, code: { $in: codes } }, { projection: FACT_FIELDS }).toArray();
+const findFirstNamed = (feedId) => table.findOne(sql`${isNamed()} AND feed_id = ${feedId}`, { order: byName() });
+const listByCodes = (feedIds, codes) => table.find(
+    sql`feed_id = ANY(${feedIds}::text[]) AND code = ANY(${texts(codes)})`, { only: FACT_FIELDS }
+);
 
 /**
  * Products without a current category in the set: none at all, or one made from other content than
  * the product has now. A category somebody set by hand is always current.
  */
-function listNeedingAiCategory(feedId, exportId) {
-    return col().find({ feedId, $expr: { $not: { $in: [true, { $map: {
-        input: { $ifNull: ['$ai_categories', []] }, as: 'c',
-        in: { $and: [{ $eq: ['$$c.exportId', exportId] }, { $or: [{ $eq: ['$$c.manual', true] }, { $eq: ['$$c.contentHash', '$contentHash'] }] }] }
-    } }] } } }).toArray();
-}
+const listNeedingAiCategory = (feedId, exportId) => table.find(sql`feed_id = ${feedId} AND NOT EXISTS (
+    SELECT FROM jsonb_array_elements(doc_list(doc -> 'ai_categories')) c
+    WHERE c -> 'exportId' = ${json(exportId)} AND (c -> 'manual' = 'true' OR c -> 'contentHash' IS NOT DISTINCT FROM doc -> 'contentHash')
+)`, { order: byExternalId() });
 
 /** Replaces the category of each product (by `code`) in the entry's category set. */
 async function replaceAiCategories(feedId, entries) {
-    if (!entries.length) return;
-    await col().bulkWrite(entries.flatMap(({ code, category }) => {
-        const filter = { feedId, code };
-        return [
-            { updateOne: { filter, update: { $pull: { ai_categories: { exportId: category.exportId } } } } },
-            { updateOne: { filter, update: { $push: { ai_categories: category } } } }
-        ];
-    }), { ordered: true });
+    const changes = [...new Map(entries.map((e) => [e.code, e])).values()];
+    if (!changes.length) return;
+    await sql.begin(async (tx) => {
+        await lock(tx, WRITERS);
+        await tx`
+            UPDATE external_products AS p SET doc = doc_push(
+                doc_pull(p.doc, 'ai_categories', jsonb_build_object('exportId', c #> '{category,exportId}')), 'ai_categories', c -> 'category')
+            FROM jsonb_array_elements(${json(changes)}) AS c
+            WHERE p.id = (SELECT id FROM external_products WHERE feed_id = ${feedId} AND code = doc_text(c -> 'code') ORDER BY seq LIMIT 1)`;
+    });
 }
 
 module.exports = {
     upsertMany, zeroStockMissingFromRun, delistMissingFromRun, listPublished, listByFeed, countByFeed, deleteByFeed,
     listForOverview, findFirstNamed, listByCodes, listNeedingAiCategory, replaceAiCategories,
-    replaceAiCategory: (id, exportId, category) => replaceAiCategory(col(), oid(id), exportId, category),
-    clearAiCategories: (exportId) => clearAiCategories(col(), exportId)
+    replaceAiCategory: (id, exportId, category) => replaceAiCategory(table, id, exportId, category),
+    clearAiCategories: (exportId) => clearAiCategories(table, exportId)
 };

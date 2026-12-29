@@ -1,19 +1,9 @@
 /** Notes the admin portal keeps about a partner. */
-const { collection, oid } = require('./database');
+const { sql } = require('../db');
+const { partner_notes: table } = require('../db/tables');
 
-const col = () => collection('partner_notes');
 
-const list = (ownerSub) => col().find({ ownerSub }).sort({ createdAt: -1 }).toArray();
+const list = (ownerSub) => table.find(sql`owner_sub = ${ownerSub}`, { order: sql`created_at DESC NULLS LAST, seq` });
+const remove = async (ownerSub, id) => (await table.remove(sql`id = ${String(id).toLowerCase()} AND owner_sub = ${ownerSub}`)).length > 0;
 
-async function insert(doc) {
-    const { insertedId } = await col().insertOne({ ...doc });
-    return { ...doc, _id: insertedId };
-}
-
-/** @returns {Promise<boolean>} */
-async function remove(ownerSub, id) {
-    const res = await col().deleteOne({ _id: oid(id), ownerSub });
-    return res.deletedCount > 0;
-}
-
-module.exports = { list, insert, remove };
+module.exports = { list, insert: table.insert, remove };

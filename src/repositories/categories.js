@@ -1,32 +1,19 @@
 /** The categories inside a category set. */
-const { collection, oid } = require('./database');
+const { sql } = require('../db');
+const { categories: table } = require('../db/tables');
 
-const col = () => collection('categories');
+const inSet = (exportId) => sql`export_id = ${exportId}`;
 
-const list = () => col().find({}).toArray();
-const listBySet = (exportId) => col().find({ exportId }).toArray();
-const listBySetInLabelOrder = (exportId) => col().find({ exportId }).sort({ label: 1 }).toArray();
+const listBySet = (exportId) => table.find(inSet(exportId));
+const listBySetInLabelOrder = (exportId) => table.find(inSet(exportId), { order: sql`label NULLS FIRST, seq` });
 
-async function insert(doc) {
-    const { insertedId } = await col().insertOne({ ...doc });
-    return { _id: insertedId, ...doc };
-}
-
-async function insertMany(docs) {
-    const res = await col().insertMany(docs.map((d) => ({ ...d })));
-    return res.insertedCount;
-}
-
-const updateLabel = (id, label) => col().findOneAndUpdate({ _id: oid(id) }, { $set: { label } }, { returnDocument: 'after' });
-
-async function remove(id) {
-    const res = await col().deleteOne({ _id: oid(id) });
-    return res.deletedCount;
-}
-
-async function removeBySet(exportId) {
-    const res = await col().deleteMany({ exportId });
-    return res.deletedCount;
-}
-
-module.exports = { list, listBySet, listBySetInLabelOrder, insert, insertMany, updateLabel, remove, removeBySet };
+module.exports = {
+    list: () => table.find(),
+    listBySet,
+    listBySetInLabelOrder,
+    insert: table.insert,
+    insertMany: (docs) => table.insertMany(docs),
+    updateLabel: (id, label) => table.updateById(id, { label }),
+    remove: async (id) => (await table.remove(sql`id = ${String(id).toLowerCase()}`)).length,
+    removeBySet: async (exportId) => (await table.remove(inSet(exportId))).length
+};

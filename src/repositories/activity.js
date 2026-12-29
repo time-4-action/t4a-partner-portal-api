@@ -1,57 +1,51 @@
 /** What partners did (`activity_log`) and one row per partner with the last activity (`partner_activity`). */
-const { collection } = require('./database');
+const { sql } = require('../db');
+const { json } = require('../db/table');
+const { newId } = require('../utils/ids');
+const { activity_log: log, partner_activity: rollup } = require('../db/tables');
 
-const log = () => collection('activity_log');
-const rollup = () => collection('partner_activity');
-const ofPartners = (subs) => (subs.length ? { ownerSub: { $in: subs } } : {});
-
-const insert = (event) => log().insertOne({ ...event });
+const ofPartners = (subs) => (subs.length ? sql`owner_sub = ANY(${subs}::text[])` : sql`true`);
 
 /**
- * Marks the partner active now. Counts a login when the last activity is older than `gapMs`.
+ * Marks the partner active now. Counts a login when the last activity is older than `gapMs`; of
+ * several requests at the same moment only one counts.
  * @returns {Promise<boolean>} whether this was a login
  */
 async function touch(ownerSub, email, gapMs) {
     const now = new Date();
-    const prev = await rollup().findOne({ ownerSub }, { projection: { lastActiveAt: 1 } });
-    const isLogin = !prev?.lastActiveAt || now - new Date(prev.lastActiveAt) > gapMs;
-    await rollup().updateOne(
-        { ownerSub },
-        { $set: { ownerSub, email, lastActiveAt: now }, ...(isLogin ? { $inc: { loginCount: 1 } } : {}) },
-        { upsert: true }
-    );
+    const idleSince = new Date(now - gapMs);
+    const [{ isLogin }] = await sql`
+        INSERT INTO partner_activity AS p (id, doc) VALUES (${newId()}, ${json({ ownerSub, email, lastActiveAt: now, loginCount: 1 })})
+        ON CONFLICT (owner_sub) DO UPDATE SET doc = p.doc || ${json({ email, lastActiveAt: now })}
+            || CASE WHEN p.last_active_at IS NULL OR p.last_active_at < ${idleSince}
+               THEN jsonb_build_object('loginCount', coalesce((p.doc ->> 'loginCount')::numeric, 0) + 1) ELSE '{}' END
+        RETURNING old.last_active_at IS NULL OR old.last_active_at < ${idleSince} AS "isLogin"`;
     return isLogin;
 }
 
-const findPartner = (ownerSub) => rollup().findOne({ ownerSub });
-const listPartners = (subs) => rollup().find(ofPartners(subs)).toArray();
+const findPartner = (ownerSub) => rollup.findOne(sql`owner_sub = ${ownerSub}`);
+const listPartners = (subs) => rollup.find(ofPartners(subs));
 
 /** Newest first. */
-const listEvents = (ownerSub, limit, eventType) => log()
-    .find({ ownerSub, ...(eventType ? { eventType } : {}) }).sort({ timestamp: -1 }).limit(limit).toArray();
+const listEvents = (ownerSub, limit, eventType) => log.find(
+    sql`owner_sub = ${ownerSub} ${eventType ? sql`AND event_type = ${eventType}` : sql``}`, { order: sql`happened_at DESC NULLS LAST, seq`, limit }
+);
 
 /** @returns {Promise<Array<{ownerSub:string, count:number}>>} */
-const countEventsByPartner = (eventType, since, subs) => log().aggregate([
-    { $match: { ...ofPartners(subs), eventType, timestamp: { $gte: since } } },
-    { $group: { _id: '$ownerSub', count: { $sum: 1 } } },
-    { $project: { _id: 0, ownerSub: '$_id', count: 1 } }
-]).toArray();
+const countEventsByPartner = (eventType, since, subs) => sql`
+    SELECT owner_sub AS "ownerSub", count(*)::int AS count FROM activity_log
+    WHERE ${ofPartners(subs)} AND event_type = ${eventType} AND happened_at >= ${since}
+    GROUP BY owner_sub ORDER BY min(seq)`;
 
 /** Most frequent first. @returns {Promise<Array<{ownerSub:string, eventType:string, count:number}>>} */
-const countEventsByPartnerAndType = (subs) => log().aggregate([
-    { $match: ofPartners(subs) },
-    { $group: { _id: { ownerSub: '$ownerSub', eventType: '$eventType' }, count: { $sum: 1 } } },
-    { $sort: { count: -1 } },
-    { $project: { _id: 0, ownerSub: '$_id.ownerSub', eventType: '$_id.eventType', count: 1 } }
-]).toArray();
+const countEventsByPartnerAndType = (subs) => sql`
+    SELECT owner_sub AS "ownerSub", event_type AS "eventType", count(*)::int AS count FROM activity_log
+    WHERE ${ofPartners(subs)} GROUP BY owner_sub, event_type ORDER BY count(*) DESC, min(seq)`;
 
 /** Most frequent first. @returns {Promise<Array<{resourceId:string|null, count:number}>>} */
-const topResources = (ownerSub, eventType, since, limit) => log().aggregate([
-    { $match: { ownerSub, eventType, timestamp: { $gte: since } } },
-    { $group: { _id: '$resourceId', count: { $sum: 1 } } },
-    { $sort: { count: -1 } },
-    { $limit: limit },
-    { $project: { _id: 0, resourceId: '$_id', count: 1 } }
-]).toArray();
+const topResources = (ownerSub, eventType, since, limit) => sql`
+    SELECT doc ->> 'resourceId' AS "resourceId", count(*)::int AS count FROM activity_log
+    WHERE owner_sub = ${ownerSub} AND event_type = ${eventType} AND happened_at >= ${since}
+    GROUP BY 1 ORDER BY count(*) DESC, min(seq) LIMIT ${limit}`;
 
-module.exports = { insert, touch, findPartner, listPartners, listEvents, countEventsByPartner, countEventsByPartnerAndType, topResources };
+module.exports = { insert: log.insert, touch, findPartner, listPartners, listEvents, countEventsByPartner, countEventsByPartnerAndType, topResources };

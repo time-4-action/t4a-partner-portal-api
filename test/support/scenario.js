@@ -50,15 +50,19 @@ async function snapshot() {
     return Object.fromEntries(await Promise.all(backend.COLLECTIONS.map(async (c) => [c, await backend.dump(c)])));
 }
 
-/** Waits for fire-and-forget work: no run in progress and two identical snapshots in a row. */
+/** Waits for fire-and-forget work: no run or import in progress and a database that stays the same. */
 async function settled(extra = () => true) {
     const queue = require('../../src/services/shopify/shopifyQueue.service');
+    const imports = require('../../src/services/external/externalImport.service');
     const shops = [...seeds.shopify_connections.map((c) => c.shopDomain), ...seeds.own_sources.map((s) => `feed:${s.feedId}`)];
+    const busy = () => shops.some((s) => queue.isBusy(s)) || seeds.own_sources.some((s) => imports.isBusy(s.feedId));
     let last;
+    let same = 0;
     for (let i = 0; i < 400; i++) {
         await sleep(25);
         const now = JSON.stringify(await snapshot());
-        if (now === last && !shops.some((s) => queue.isBusy(s)) && extra()) return;
+        same = now === last && !busy() ? same + 1 : 0;
+        if (same >= 3 && await extra()) return;
         last = now;
     }
     throw new Error('The database never settled');

@@ -1,36 +1,34 @@
 /** Runs of the Shopify push (`shopify_sync_jobs`). */
-const { collection, oid } = require('./database');
+const { sql } = require('../db');
+const { json } = require('../db/table');
+const { shopify_sync_jobs: table } = require('../db/tables');
 
-const col = () => collection('shopify_sync_jobs');
+const idOf = (id) => String(id).toLowerCase();
+const newestFirst = () => sql`started_at DESC NULLS LAST, seq`;
 
-async function insert(doc) {
-    const { insertedId } = await col().insertOne({ ...doc, connectionId: oid(doc.connectionId) });
-    return { ...doc, _id: insertedId };
-}
-
-const update = (id, fields) => col().updateOne({ _id: oid(id) }, { $set: fields });
-const findById = (id) => col().findOne({ _id: oid(id) });
+const insert = (doc) => table.insert({ ...doc, connectionId: idOf(doc.connectionId) });
+const update = (id, fields) => table.updateCount(sql`id = ${idOf(id)}`, fields);
 
 /** Newest first. */
-const listByConnections = (connectionIds, limit) => col()
-    .find({ connectionId: { $in: connectionIds.map(oid) } }).sort({ startedAt: -1 }).limit(limit).toArray();
+const listByConnections = (connectionIds, limit) => table.find(
+    sql`connection_id = ANY(${connectionIds.map(idOf)}::text[])`, { order: newestFirst(), limit }
+);
 
 /** Runs that covered the source: started for it, reporting on it, or older runs of the whole store. */
-const listByScope = (connectionId, scopeId, limit) => col().find({
-    connectionId: oid(connectionId),
-    $or: [{ scopeIds: scopeId }, { 'scopes.id': scopeId }, { scopeIds: null, 'scopes.id': { $exists: false } }]
-}).sort({ startedAt: -1 }).limit(limit).toArray();
+const listByScope = (connectionId, scopeId, limit) => table.find(sql`connection_id = ${idOf(connectionId)} AND (
+    doc -> 'scopeIds' @> ${json(scopeId)} OR doc -> 'scopes' @> ${json([{ id: scopeId }])}
+    OR (doc ->> 'scopeIds' IS NULL AND NOT jsonb_path_exists(doc, '$.scopes[*].id'))
+)`, { order: newestFirst(), limit });
 
 /** Closes runs still marked running, of one connection or of all. @returns {Promise<number>} runs closed */
-async function failRunning(error, connectionId) {
+function failRunning(error, connectionId) {
     const now = new Date();
-    const res = await col().updateMany(
-        { ...(connectionId ? { connectionId: oid(connectionId) } : {}), status: 'running' },
-        { $set: { status: 'failed', error, finishedAt: now, updatedAt: now } }
+    return table.updateCount(
+        sql`status = 'running' ${connectionId ? sql`AND connection_id = ${idOf(connectionId)}` : sql``}`,
+        { status: 'failed', error, finishedAt: now, updatedAt: now }
     );
-    return res.modifiedCount || 0;
 }
 
-const removeByConnection = (connectionId) => col().deleteMany({ connectionId: oid(connectionId) });
+const removeByConnection = (connectionId) => table.remove(sql`connection_id = ${idOf(connectionId)}`);
 
-module.exports = { insert, update, findById, listByConnections, listByScope, failRunning, removeByConnection };
+module.exports = { insert, update, findById: table.findById, listByConnections, listByScope, failRunning, removeByConnection };

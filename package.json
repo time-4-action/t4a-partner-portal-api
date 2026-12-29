@@ -20,6 +20,7 @@
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
     "test:db": "node --test --test-concurrency=4 --require ./test/support/network-guard.js \"test/db/*.db.js\"",
+    "test:db:mongo": "TEST_BACKEND=mongo node --test --test-concurrency=4 --require ./test/support/network-guard.js test/db/reads.db.js test/db/writes.db.js test/db/sync.db.js",
     "start": "cross-env NODE_ENV=production node index.js",
     "dev": "cross-env NODE_ENV=development node index.js",
     "docs": "jsdoc2md src/**/*.js > README.md"
@@ -38,6 +39,7 @@
     "express-handlebars": "^8.0.3",
     "express-oauth2-jwt-bearer": "^1.7.4",
     "mongodb": "^7.0.0",
+    "postgres": "^3.4.9",
     "posthog-node": "^5.21.0"
   },
   "devDependencies": {

@@ -56,7 +56,7 @@ async function requireExportAccess(req, res, next) {
     if (isOwner || inAccessListBySub || inAccessListByEmail) {
         // Lazy-fill sub for email-only access entries
         if (inAccessListByEmail && !inAccessListBySub && sub) {
-            exportConfigs.claimAccess(id, email, sub).catch(() => {});
+            await exportConfigs.claimAccess(id, email, sub).catch(() => {});
         }
         req.exportConfig = config;
         return next();

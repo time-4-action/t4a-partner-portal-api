@@ -2,120 +2,111 @@
  * Connected Shopify stores (`shopify_connections`), one per owner and shop; a store waiting to be
  * claimed has no owner. Tokens are stored as the app encrypted them and pass through untouched.
  */
-const { collection, oid } = require('./database');
+const { sql, lock } = require('../db');
+const { json, withFields } = require('../db/table');
+const { newId } = require('../utils/ids');
+const { apiKeysOf } = require('./apiKeys');
+const { shopify_connections: table } = require('../db/tables');
 
-const col = () => collection('shopify_connections');
-const matched = (res) => res.matchedCount > 0;
-const ids = (docs) => docs.map((d) => d._id);
+const own = (id) => sql`id = ${String(id).toLowerCase()}`;
+const lastFirst = () => sql`updated_at DESC NULLS LAST, seq`;
 
-const findById = (id) => col().findOne({ _id: oid(id) });
-const findByOwnerAndShop = (ownerSub, shopDomain) => col().findOne({ ownerSub, shopDomain });
-const findPending = (shopDomain, claimTokenHash) => col().findOne({ shopDomain, status: 'pending', claimTokenHash });
-const listByShop = (shopDomain) => col().find({ shopDomain }).toArray();
-const listPendingBefore = (cutoff) => col().find({ status: 'pending', createdAt: { $lt: cutoff } }).toArray();
+const findByOwnerAndShop = (ownerSub, shopDomain) => table.findOne(sql`owner_sub IS NOT DISTINCT FROM ${ownerSub} AND shop_domain = ${shopDomain}`);
+const findPending = (shopDomain, claimTokenHash) => table.findOne(
+    sql`shop_domain = ${shopDomain} AND status = 'pending' AND doc -> 'claimTokenHash' = ${json(claimTokenHash)}`
+);
+const listByShop = (shopDomain) => table.find(sql`shop_domain = ${shopDomain}`);
+const listPendingBefore = (cutoff) => table.find(sql`status = 'pending' AND created_at < ${cutoff}`);
 
 /** The owner's store changed last, uninstalled ones aside. */
-const findLatestByOwner = (ownerSub) => col().findOne({ ownerSub, status: { $ne: 'uninstalled' } }, { sort: { updatedAt: -1 } });
-const findLatestActiveByShop = (shopDomain) => col().findOne({ shopDomain, status: 'active' }, { sort: { updatedAt: -1 } });
+const findLatestByOwner = (ownerSub) => table.findOne(sql`owner_sub = ${ownerSub} AND status IS DISTINCT FROM 'uninstalled'`, { order: lastFirst() });
+const findLatestActiveByShop = (shopDomain) => table.findOne(sql`shop_domain = ${shopDomain} AND status = 'active'`, { order: lastFirst() });
 /** First installed first. */
-const listByOwner = (ownerSub) => col().find({ ownerSub, status: { $ne: 'uninstalled' } }).sort({ installedAt: 1 }).toArray();
+const listByOwner = (ownerSub) => table.find(
+    sql`owner_sub = ${ownerSub} AND status IS DISTINCT FROM 'uninstalled'`, { order: sql`installed_at NULLS FIRST, seq` }
+);
+
+const canSync = () => sql`status = 'active' AND doc ->> 'accessTokenEnc' IS NOT NULL`;
+const sellsFeed = (feedId) => ({
+    single: sql`doc #> '{config,scope}' @> ${json({ type: 'own_source', feedId })}`,
+    listed: sql`doc #> '{config,scopes}' @> ${json([{ type: 'own_source', feedId }])}`
+});
 
 /** Active stores with a token and at least one source. @returns {Promise<Array<{_id, shopDomain}>>} */
-const listSyncable = () => col().find({
-    status: 'active',
-    accessTokenEnc: { $ne: null },
-    $or: [{ 'config.exportConfigId': { $ne: null } }, { 'config.scope.type': { $exists: true } }, { 'config.scopes.0': { $exists: true } }]
-}, { projection: { _id: 1, shopDomain: 1 } }).toArray();
+const listSyncable = () => table.find(sql`${canSync()} AND (
+    doc #>> '{config,exportConfigId}' IS NOT NULL OR doc #> '{config,scope,type}' IS NOT NULL OR doc #> '{config,scopes,0}' IS NOT NULL
+)`, { only: ['shopDomain'] });
 
 /** Active stores with a token that sell from the feed. @returns {Promise<Array<{_id, shopDomain}>>} */
-const listSyncableByFeed = (feedId) => col().find({
-    status: 'active',
-    accessTokenEnc: { $ne: null },
-    $or: [
-        { 'config.scope.type': 'own_source', 'config.scope.feedId': feedId },
-        { 'config.scopes': { $elemMatch: { type: 'own_source', feedId } } }
-    ]
-}, { projection: { _id: 1, shopDomain: 1 } }).toArray();
-
-async function insert(doc) {
-    const { insertedId } = await col().insertOne({ ...doc });
-    return { ...doc, _id: insertedId };
-}
-
-/** `fields` may use dotted names (`config.scopes`). @returns {Promise<Object|null>} the changed document */
-const update = (id, fields) => col().findOneAndUpdate({ _id: oid(id) }, { $set: fields }, { returnDocument: 'after' });
+const listSyncableByFeed = (feedId) => table.find(
+    sql`${canSync()} AND (${sellsFeed(feedId).single} OR ${sellsFeed(feedId).listed})`, { only: ['shopDomain'] }
+);
 
 /** The one unclaimed row of the shop. @returns {Promise<Object>} */
-const savePending = (shopDomain, fields, defaults) => col().findOneAndUpdate(
-    { ownerSub: null, shopDomain }, { $set: fields, $setOnInsert: defaults }, { upsert: true, returnDocument: 'after' }
-);
+async function savePending(shopDomain, fields, defaults) {
+    const [row] = await sql`
+        INSERT INTO shopify_connections AS c (id, doc) VALUES (${newId()}, ${json({ ...defaults, ownerSub: null, shopDomain, ...fields })})
+        ON CONFLICT (owner_sub, shop_domain) DO UPDATE SET doc = ${withFields(sql`c.doc`, fields)}
+        RETURNING id, doc`;
+    return { _id: row.id, ...table.read(row.doc) };
+}
 
 /** Gives an unclaimed row its owner. */
-const claimPending = (id, fields) => col().findOneAndUpdate(
-    { _id: oid(id) }, { $set: fields, $unset: { claimTokenHash: '' } }, { returnDocument: 'after' }
-);
+async function claimPending(id, fields) {
+    const [row] = await sql`
+        UPDATE shopify_connections SET doc = ${withFields(sql`doc`, fields)} - 'claimTokenHash' WHERE ${own(id)} RETURNING id, doc`;
+    return row ? { _id: row.id, ...table.read(row.doc) } : null;
+}
+
+/** Work on several stores takes turns, so two callers never wait for each other's rows. */
+const onSeveral = (run) => sql.begin(async (tx) => {
+    await lock(tx, table.name);
+    return run(tx);
+});
 
 /** Moves the unclaimed row's access to a row the owner already has. */
-async function mergePending(pendingId, ownedId, fields) {
-    await col().updateOne({ _id: oid(ownedId) }, { $set: fields });
-    await col().deleteOne({ _id: oid(pendingId) });
-    return findById(ownedId);
-}
+const mergePending = (pendingId, ownedId, fields) => onSeveral(async (tx) => {
+    const owned = await table.updateById(ownedId, fields, { db: tx });
+    await table.remove(own(pendingId), { db: tx });
+    return owned;
+});
 
-/** @returns {Promise<Array>} ids of the shop's rows */
-async function markUninstalled(shopDomain) {
-    const affected = await col().find({ shopDomain }, { projection: { _id: 1 } }).toArray();
-    await col().updateMany({ shopDomain }, { $set: { status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date() } });
-    return ids(affected);
-}
+/** @returns {Promise<string[]>} ids of the shop's rows */
+const markUninstalled = (shopDomain) => onSeveral(async (tx) => {
+    const docs = await table.update(sql`shop_domain = ${shopDomain}`, {
+        status: 'uninstalled', accessTokenEnc: null, refreshTokenEnc: null, updatedAt: new Date()
+    }, { db: tx });
+    return docs.map((d) => d._id);
+});
 
-/** @returns {Promise<Array>} ids of the deleted rows */
-async function removeByShop(shopDomain) {
-    const affected = await col().find({ shopDomain }, { projection: { _id: 1 } }).toArray();
-    await col().deleteMany({ shopDomain });
-    return ids(affected);
-}
+/** @returns {Promise<string[]>} ids of the deleted rows */
+const removeByShop = (shopDomain) => onSeveral((tx) => table.remove(sql`shop_domain = ${shopDomain}`, { db: tx }));
 
-async function remove(id) {
-    const res = await col().deleteOne({ _id: oid(id) });
-    return res.deletedCount > 0;
-}
+const remove = async (id) => (await table.remove(own(id))).length > 0;
 
 /** Takes the feed out of every store's sources. @returns {Promise<number>} changes made */
-async function unlinkFeed(feedId) {
-    const single = await col().updateMany(
-        { 'config.scope.type': 'own_source', 'config.scope.feedId': feedId },
-        { $set: { 'config.scope': null, updatedAt: new Date() } }
-    );
-    const multi = await col().updateMany(
-        { 'config.scopes': { $elemMatch: { type: 'own_source', feedId } } },
-        { $pull: { 'config.scopes': { type: 'own_source', feedId } }, $set: { updatedAt: new Date() } }
-    );
-    return single.modifiedCount + multi.modifiedCount;
-}
-
-/* ── API keys ── */
-
-const addApiKey = async (id, key) => matched(await col().updateOne({ _id: oid(id) }, { $push: { apiKeys: key } }));
-const updateApiKey = async (id, keyId, fields) => matched(await col().updateOne(
-    { _id: oid(id), 'apiKeys.keyId': keyId },
-    { $set: Object.fromEntries(Object.entries(fields).map(([k, v]) => [`apiKeys.$.${k}`, v])) }
-));
-const findByActiveKeyHash = (keyHash) => col().findOne({ apiKeys: { $elemMatch: { keyHash, isActive: true } } });
+const unlinkFeed = (feedId) => onSeveral(async (tx) => {
+    const { single, listed } = sellsFeed(feedId);
+    const cleared = await table.updateCount(single, { 'config.scope': null, updatedAt: new Date() }, { db: tx });
+    const { count: shortened } = await tx`
+        UPDATE shopify_connections SET doc = ${withFields(sql`doc`, { updatedAt: new Date() })}
+            || jsonb_build_object('config', doc_pull(doc -> 'config', 'scopes', ${json({ type: 'own_source', feedId })}))
+        WHERE ${listed}`;
+    return cleared + shortened;
+});
 
 /** Per partner: how many stores, and the state of the last synced one. */
-const summariseByOwner = (subs) => col().aggregate([
-    { $match: { ...(subs.length ? { ownerSub: { $in: subs } } : {}), status: { $ne: 'uninstalled' } } },
-    { $sort: { lastSyncAt: -1 } },
-    { $group: {
-        _id: '$ownerSub', total: { $sum: 1 }, active: { $sum: { $cond: [{ $eq: ['$status', 'active'] }, 1, 0] } },
-        lastSyncAt: { $max: '$lastSyncAt' }, lastSyncStatus: { $first: '$lastSyncStatus' }, email: { $first: '$ownerEmail' }
-    } },
-    { $project: { _id: 0, ownerSub: '$_id', total: 1, active: 1, lastSyncAt: 1, lastSyncStatus: 1, email: 1 } }
-]).toArray();
+const summariseByOwner = (subs) => sql`
+    SELECT owner_sub AS "ownerSub", count(*)::int AS total, (count(*) FILTER (WHERE status = 'active'))::int AS active,
+        max(last_sync_at) AS "lastSyncAt",
+        (array_agg(doc ->> 'lastSyncStatus' ORDER BY last_sync_at DESC NULLS LAST, seq))[1] AS "lastSyncStatus",
+        (array_agg(doc ->> 'ownerEmail' ORDER BY last_sync_at DESC NULLS LAST, seq))[1] AS email
+    FROM shopify_connections
+    WHERE status IS DISTINCT FROM 'uninstalled' AND ${subs.length ? sql`owner_sub = ANY(${subs}::text[])` : sql`true`}
+    GROUP BY owner_sub ORDER BY max(last_sync_at) DESC NULLS LAST, min(seq)`;
 
 module.exports = {
-    findById, findByOwnerAndShop, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop, listByOwner,
-    listSyncable, listSyncableByFeed, insert, update, savePending, claimPending, mergePending, markUninstalled, removeByShop, remove,
-    unlinkFeed, addApiKey, updateApiKey, findByActiveKeyHash, summariseByOwner
+    findById: table.findById, findByOwnerAndShop, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop,
+    listByOwner, listSyncable, listSyncableByFeed, insert: table.insert, update: table.updateById, savePending, claimPending, mergePending,
+    markUninstalled, removeByShop, remove, unlinkFeed, ...apiKeysOf(table), summariseByOwner
 };

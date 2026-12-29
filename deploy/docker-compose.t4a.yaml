@@ -5,8 +5,8 @@
 #
 # Traefik (/srv/edge) routes https://api.time-4-action.com/api/* here, behind Cloudflare. Only /api/ is
 # routed (as nginx on t2 did; anything else is a 404), and the CORS headers nginx added come from the
-# `api-cors` middleware: the app sets none itself. MongoDB is t4a's shared one (/srv/mongo): MONGO_URI in
-# data/.env is mongodb://export-api:...@mongo:27017/t4a.
+# `api-cors` middleware: the app sets none itself. PostgreSQL is t4a's shared one (/srv/postgres):
+# DATABASE_URL in data/.env points at postgres:5432 over the `db` network, with this app's own database and role.
 services:
   t4a-partner-portal-api:
     image: ${APP_IMAGE:-ghcr.io/time-4-action/t4a-partner-portal-api:latest}
@@ -22,7 +22,7 @@ services:
     mem_limit: 1g
     networks:
       - edge
-      - mongo
+      - db
     labels:
       - traefik.enable=true
       - traefik.docker.network=edge
@@ -45,5 +45,5 @@ services:
 networks:
   edge:
     external: true
-  mongo:
+  db:
     external: true

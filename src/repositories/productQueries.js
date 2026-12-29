@@ -1,23 +1,37 @@
 /** What the catalogue and the feed products have in common. */
-const OVERVIEW_FIELDS = { code: 1, token: 1, product_name: 1, ai_categories: 1 };
-const FACT_FIELDS = { code: 1, product_name: 1, vendor: 1, categories: 1, tags: 1, detailed_description: 1, ai_categories: 1 };
-const NAMED = { active: { $ne: false }, product_name: { $nin: [null, ''] } };
+const { sql, lock } = require('../db');
+const { json } = require('../db/table');
+
+const OVERVIEW_FIELDS = ['code', 'token', 'product_name', 'ai_categories'];
+const FACT_FIELDS = ['code', 'product_name', 'vendor', 'categories', 'tags', 'detailed_description', 'ai_categories'];
+
+/** `active` was not always written, so "not switched off" and "active" are different questions. */
+const notSwitchedOff = () => sql`active IS DISTINCT FROM false`;
+const isPublished = () => sql`active IS DISTINCT FROM false AND published`;
+const isNamed = () => sql`active IS DISTINCT FROM false AND product_name <> ''`;
+const byName = () => sql`product_name NULLS FIRST, seq`;
 
 /**
  * Replaces the product's category in one category set; `category` null only removes it.
  * @returns {Promise<Object|null>} `_id`, `code` and `ai_categories`, or null when there is no such product
  */
-async function replaceAiCategory(col, _id, exportId, category) {
-    const result = { returnDocument: 'after', projection: { _id: 1, code: 1, ai_categories: 1 } };
-    const removed = await col.findOneAndUpdate({ _id }, { $pull: { ai_categories: { exportId } } }, result);
-    if (!removed || !category) return removed;
-    return col.findOneAndUpdate({ _id }, { $push: { ai_categories: category } }, result);
+async function replaceAiCategory(table, id, exportId, category) {
+    const without = sql`doc_pull(doc, 'ai_categories', ${json({ exportId })})`;
+    const [row] = await sql`
+        UPDATE ${sql(table.name)} SET doc = ${category ? sql`doc_push(${without}, 'ai_categories', ${json(category)})` : without}
+        WHERE id = ${String(id).toLowerCase()} RETURNING id, doc_pick(doc, ${['code', 'ai_categories']}::text[]) AS doc`;
+    return row ? { _id: row.id, ...table.read(row.doc) } : null;
 }
 
 /** Removes one category set from every product. @returns {Promise<number>} products changed */
-async function clearAiCategories(col, exportId) {
-    const res = await col.updateMany({ 'ai_categories.exportId': exportId }, { $pull: { ai_categories: { exportId } } });
-    return res.modifiedCount || 0;
+async function clearAiCategories(table, exportId) {
+    return sql.begin(async (tx) => {
+        await lock(tx, table.name);
+        const { count } = await tx`
+            UPDATE ${sql(table.name)} SET doc = doc_pull(doc, 'ai_categories', ${json({ exportId })})
+            WHERE ai_set_ids @> ARRAY[${exportId}]::text[]`;
+        return count;
+    });
 }
 
-module.exports = { OVERVIEW_FIELDS, FACT_FIELDS, NAMED, replaceAiCategory, clearAiCategories };
+module.exports = { OVERVIEW_FIELDS, FACT_FIELDS, notSwitchedOff, isPublished, isNamed, byName, replaceAiCategory, clearAiCategories };

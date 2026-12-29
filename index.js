@@ -14,7 +14,7 @@ if (process.env.NODE_ENV === 'development') {
 console.log(`App Started (${process.env.NODE_ENV})`);
 
 const { app } = require('./src/app');
-const { database, exportConfigs } = require('./src/repositories');
+const { database, exportConfigs, appRegistrations } = require('./src/repositories');
 const externalScheduler = require('./src/services/external/externalScheduler.service');
 const pnvScheduler = require('./src/services/pnv/pnvScheduler.service');
 const shopifyPendingCleanup = require('./src/services/shopify/pendingCleanup.service');
@@ -25,8 +25,7 @@ const PORT = process.env.PORT || 3000;
 
 const startServer = async () => {
 
-  await database.connect();
-  await database.prepare();
+  await database.migrate();
   await exportConfigs.backfillOwners();
 
   // Runs execute in this process, so any still marked running died with the previous one
@@ -41,6 +40,11 @@ const startServer = async () => {
   app.listen(PORT, () => {
     console.log(`Server is running on http://localhost:${PORT}`);
   });
+
+  // App credentials parked during a store's install expire after an hour; delete them.
+  setInterval(() => {
+    appRegistrations.removeExpired().catch((err) => console.error('[db] expired app registrations:', err.message));
+  }, 60_000).unref();
 
   // Portal-driven Own Source feed scheduler (design §8.2) — self-serve, no n8n.
   externalScheduler.start();

@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 
 // The service pulls in the Mongo and Anthropic modules, which refuse to load without these.
 // Dummy values only: nothing here connects or calls out.
-process.env.MONGO_URI ??= 'mongodb://127.0.0.1:1';
-process.env.MONGO_DB_NAME ??= 'test';
+process.env.DATABASE_URL ??= 'postgres://127.0.0.1:1/test';
 process.env.ANTHROPIC_API_KEY ??= 'test';
 
 const connectionService = require('../src/services/shopify/shopifyConnection.service');

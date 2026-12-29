@@ -1,9 +1,7 @@
 /** History of catalogue refreshes from PNV. */
-const { collection } = require('./database');
+const { sql } = require('../db');
+const { pnv_sync_runs: table } = require('../db/tables');
 
-const col = () => collection('pnv_sync_runs');
+const listRecent = (limit) => table.find(sql`true`, { order: sql`started_at DESC NULLS LAST, seq`, limit });
 
-const insert = (doc) => col().insertOne({ ...doc });
-const listRecent = (limit) => col().find({}).sort({ startedAt: -1 }).limit(limit).toArray();
-
-module.exports = { insert, listRecent };
+module.exports = { insert: table.insert, listRecent };

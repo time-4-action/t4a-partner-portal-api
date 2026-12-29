@@ -1,10 +1,10 @@
 /** History of own source imports. */
-const { collection } = require('./database');
+const { sql } = require('../db');
+const { external_import_runs: table } = require('../db/tables');
 
-const col = () => collection('external_import_runs');
+const newestFirst = () => sql`finished_at DESC NULLS LAST, seq`;
 
-const insert = (doc) => col().insertOne({ ...doc });
-const listByFeed = (feedId, limit) => col().find({ feedId }).sort({ finishedAt: -1 }).limit(limit).toArray();
-const listRecent = (limit) => col().find({}).sort({ finishedAt: -1 }).limit(limit).toArray();
+const listByFeed = (feedId, limit) => table.find(sql`feed_id = ${feedId}`, { order: newestFirst(), limit });
+const listRecent = (limit) => table.find(sql`true`, { order: newestFirst(), limit });
 
-module.exports = { insert, listByFeed, listRecent };
+module.exports = { insert: table.insert, listByFeed, listRecent };

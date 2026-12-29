@@ -1,115 +1,122 @@
 /** The Time 4 Action catalogue (`products`), refreshed from PNV and keyed by `code`. */
-const { collection, oid } = require('./database');
-const { replaceAiCategory, clearAiCategories, OVERVIEW_FIELDS, FACT_FIELDS, NAMED } = require('./productQueries');
+const { sql, lock } = require('../db');
+const { json, texts } = require('../db/table');
+const {
+    OVERVIEW_FIELDS, FACT_FIELDS, notSwitchedOff, isPublished, isNamed, byName, replaceAiCategory, clearAiCategories
+} = require('./productQueries');
+const { products: table } = require('../db/tables');
 
-const col = () => collection('products');
-/** `active` was not always written, so "not switched off" and "active" are different questions. */
-const PUBLISHED = { active: { $ne: false }, published: true };
+/** Everything that writes several products takes turns, so two writers never wait for each other's rows. */
+const WRITERS = table.name;
 
-const listAll = () => col().find({}).toArray();
-const listPublished = () => col().find(PUBLISHED).toArray();
-const listActive = () => col().find({ active: true }).toArray();
-const listNotSwitchedOff = () => col().find({ active: { $ne: false } }).toArray();
+const listAll = () => table.find();
+const listPublished = () => table.find(isPublished());
+const listActive = () => table.find(sql`active`);
+const listNotSwitchedOff = () => table.find(notSwitchedOff());
+
+const visible = ({ publishedOnly = false } = {}) => (publishedOnly ? isPublished() : sql`true`);
 
 /** A product by its own or a variant's code or token. */
-function findByIdentifier(identifier, { publishedOnly = false } = {}) {
-    return col().findOne({
-        ...(publishedOnly ? PUBLISHED : {}),
-        $or: [{ code: identifier }, { token: identifier }, { 'child_products.code': identifier }, { 'child_products.token': identifier }]
-    });
-}
+const findByIdentifier = (identifier, options) => table.findOne(sql`${visible(options)} AND (
+    code = ${identifier} OR token = ${identifier} OR ${identifier} = ANY(child_codes) OR ${identifier} = ANY(child_tokens)
+)`);
 
 /** The product whose own code or EAN is exactly `query`. */
-function findByCodeOrEan(query, { publishedOnly }) {
-    return col().findOne({ ...(publishedOnly ? PUBLISHED : {}), $or: [{ code: query }, { ean_code: query }] });
-}
+const findByCodeOrEan = (query, options) => table.findOne(sql`${visible(options)} AND (code = ${query} OR ean_code = ${query})`);
 
 /** The product with a variant whose code or EAN is exactly `query`. */
-function findByVariantCodeOrEan(query, { publishedOnly }) {
-    return col().findOne({ ...(publishedOnly ? PUBLISHED : {}), $or: [{ 'child_products.code': query }, { 'child_products.ean_code': query }] });
-}
+const findByVariantCodeOrEan = (query, options) => table.findOne(
+    sql`${visible(options)} AND (${query} = ANY(child_codes) OR ${query} = ANY(child_eans))`
+);
 
 /**
  * Products where `query` is part of a code or EAN, or every word of it is part of a name — on the
  * product or on its variants, where each word may sit in a different variant. Ignores case.
  */
-function search(query, words, { publishedOnly }) {
-    const contains = (s) => new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    const code = contains(query);
-    return col().find({
-        ...(publishedOnly ? PUBLISHED : {}),
-        $or: [
-            { code }, { ean_code: code },
-            { $and: words.map((w) => ({ product_name: contains(w) })) },
-            { 'child_products.code': code }, { 'child_products.ean_code': code },
-            { $and: words.map((w) => ({ 'child_products.product_name': contains(w) })) }
-        ]
-    }).toArray();
-}
+const search = (query, words, options) => table.find(sql`${visible(options)} AND (
+    contains_text(code, ${query}) OR contains_text(ean_code, ${query})
+    OR EXISTS (SELECT FROM unnest(child_codes || child_eans) c WHERE contains_text(c, ${query}))
+    OR (SELECT bool_and(contains_text(product_name, w)) FROM unnest(${words}::text[]) w)
+    OR (SELECT bool_and(EXISTS (SELECT FROM unnest(child_names) n WHERE contains_text(n, w))) FROM unnest(${words}::text[]) w)
+)`);
 
 /** Name order, for the category overview. */
-const listForOverview = () => col().find({ active: { $ne: false } }, { projection: OVERVIEW_FIELDS }).sort({ product_name: 1 }).toArray();
+const listForOverview = () => table.find(notSwitchedOff(), { order: byName(), only: OVERVIEW_FIELDS });
 
 /** The first product by name, for previews. */
-const findFirstNamed = () => col().findOne(NAMED, { sort: { product_name: 1 } });
+const findFirstNamed = () => table.findOne(isNamed(), { order: byName() });
 
-const listByCodes = (codes) => col().find({ code: { $in: codes } }, { projection: FACT_FIELDS }).toArray();
+const listByCodes = (codes) => table.find(sql`code = ANY(${texts(codes)})`, { only: FACT_FIELDS });
 
 /** @returns {Promise<Array<Object>|null>} the categories of the first product with this code */
 async function findAiCategories(code) {
-    const product = await col().findOne({ code }, { projection: { ai_categories: 1 } });
+    const product = await table.findOne(sql`code = ${code}`, { only: ['ai_categories'] });
     return product?.ai_categories ?? null;
 }
 
-const listWithoutAiCategory = (exportId) => col().find({ 'ai_categories.exportId': { $ne: exportId } }).toArray();
+const listWithoutAiCategory = (exportId) => table.find(sql`NOT ai_set_ids @> ARRAY[${exportId}]::text[]`);
 
 /** Adds categories unless the product already has exactly that entry. */
 async function addAiCategories(entries) {
-    if (!entries.length) return;
-    await col().bulkWrite(entries.map(({ code, category }) => ({
-        updateOne: { filter: { code }, update: { $addToSet: { ai_categories: category } } }
-    })));
+    const byCode = Map.groupBy(entries, (e) => e.code);
+    const additions = [...byCode].map(([code, list]) => ({
+        code, categories: [...new Map(list.map(({ category }) => [JSON.stringify(category), category])).values()]
+    }));
+    if (!additions.length) return;
+    await sql.begin(async (tx) => {
+        await lock(tx, WRITERS);
+        await tx`
+            UPDATE products AS p SET doc = p.doc || jsonb_build_object('ai_categories', doc_list(p.doc -> 'ai_categories') || (
+                SELECT coalesce(jsonb_agg(c ORDER BY n), '[]') FROM jsonb_array_elements(a -> 'categories') WITH ORDINALITY AS added(c, n)
+                WHERE NOT EXISTS (SELECT FROM jsonb_array_elements(doc_list(p.doc -> 'ai_categories')) has WHERE has = c)
+            ))
+            FROM jsonb_array_elements(${json(additions)}) AS a
+            WHERE p.id = (SELECT id FROM products WHERE code = doc_text(a -> 'code') ORDER BY seq LIMIT 1)`;
+    });
 }
 
 /** Every pricelist name in the active catalogue with one VAT rate and its latest start, newest first. */
-function listPricelists() {
-    return col().aggregate([
-        { $match: { active: true } },
-        { $project: { pls: { $concatArrays: [
-            { $ifNull: ['$pricelist', []] },
-            { $reduce: { input: { $ifNull: ['$child_products', []] }, initialValue: [], in: { $concatArrays: ['$$value', { $ifNull: ['$$this.pricelist', []] }] } } }
-        ] } } },
-        { $unwind: '$pls' },
-        { $match: { 'pls.name': { $ne: null } } },
-        { $group: { _id: '$pls.name', vat: { $first: '$pls.vat' }, valid_from: { $max: '$pls.valid_from' } } },
-        { $project: { _id: 0, name: '$_id', vat: { $ifNull: ['$vat', 0] }, valid_from: 1 } },
-        { $sort: { valid_from: -1 } }
-    ]).toArray();
+async function listPricelists() {
+    const rows = await sql`
+        WITH lists AS (
+            SELECT seq, 0 AS variant, n, l FROM products, jsonb_array_elements(doc_list(doc -> 'pricelist')) WITH ORDINALITY AS p(l, n)
+            WHERE active
+            UNION ALL
+            SELECT seq, v, n, l FROM products,
+                jsonb_array_elements(doc_list(doc -> 'child_products')) WITH ORDINALITY AS c(child, v),
+                jsonb_array_elements(doc_list(child -> 'pricelist')) WITH ORDINALITY AS p(l, n)
+            WHERE active
+        )
+        SELECT jsonb_build_object(
+            'name', l -> 'name',
+            'vat', coalesce(nullif((array_agg(l -> 'vat' ORDER BY seq, variant, n))[1], 'null'), '0'),
+            'valid_from', coalesce(max(l ->> 'valid_from' COLLATE "C") FILTER (WHERE doc_time(l -> 'valid_from') IS NOT NULL), max(l ->> 'valid_from' COLLATE "C"))
+        ) AS doc
+        FROM lists WHERE l ->> 'name' IS NOT NULL
+        GROUP BY l -> 'name'
+        ORDER BY max(doc_time(l -> 'valid_from')) DESC NULLS LAST, max(l ->> 'valid_from' COLLATE "C") DESC NULLS LAST, min((seq, variant, n))`;
+    return rows.map((r) => table.read(r.doc));
 }
 
 /** Switches off every product missing from the given codes. @returns {Promise<number>} */
 async function deactivateMissing(codes) {
-    const res = await col().updateMany({ code: { $nin: codes }, active: { $ne: false } }, { $set: { active: false, updatedAt: new Date() } });
-    return res.modifiedCount;
+    return sql.begin(async (tx) => {
+        await lock(tx, WRITERS);
+        return table.updateCount(
+            sql`(code IS NULL OR code <> ALL(${texts(codes)})) AND ${notSwitchedOff()}`, { active: false, updatedAt: new Date() }, { db: tx }
+        );
+    });
 }
 
 /** Writes the given fields by `code`; other stored fields stay. @returns {Promise<{created:number, updated:number}>} */
-async function upsertByCode(docs) {
-    if (!docs.length) return { created: 0, updated: 0 };
-    const res = await col().bulkWrite(docs.map((doc) => ({
-        updateOne: {
-            filter: { code: doc.code },
-            update: { $set: { ...doc, active: true, updatedAt: new Date() }, $setOnInsert: { createdAt: new Date() } },
-            upsert: true
-        }
-    })));
-    return { created: res.upsertedCount, updated: res.modifiedCount };
-}
+const upsertByCode = (docs) => table.writeByKey(docs.map((doc) => ({
+    key: doc.code, set: { ...doc, active: true, updatedAt: new Date() }, defaults: { createdAt: new Date() }
+})), { column: 'code', subject: WRITERS });
 
 module.exports = {
     listAll, listPublished, listActive, listNotSwitchedOff, findByIdentifier, findByCodeOrEan, findByVariantCodeOrEan, search,
     listForOverview, findFirstNamed, listByCodes, findAiCategories, listWithoutAiCategory, addAiCategories, listPricelists,
     deactivateMissing, upsertByCode,
-    replaceAiCategory: (id, exportId, category) => replaceAiCategory(col(), oid(id), exportId, category),
-    clearAiCategories: (exportId) => clearAiCategories(col(), exportId)
+    replaceAiCategory: (id, exportId, category) => replaceAiCategory(table, id, exportId, category),
+    clearAiCategories: (exportId) => clearAiCategories(table, exportId)
 };

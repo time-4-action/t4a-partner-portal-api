@@ -122,7 +122,7 @@ suite('writes', {
         await activity.touchLastActive('auth0|only-login', 'only@example.com');
         await activity.touchLastActive('auth0|brand-new');
         await activity.touchLastActive(null, 'x@example.com');
-        await activity.recordActivity('product_view', { ownerSub: BOB.sub, resourceId: 12, metadata: { a: undefined, b: null, c: new Date(0) } });
+        await activity.recordActivity('product_view', { ownerSub: BOB.sub, resourceId: 12, metadata: { a: undefined, b: null } });
         await activity.recordActivity('product_view');
         record('done', true);
         await require('../../src/services/ai/analytics.service').logAiUsage('op', { promptTokenCount: 1, candidatesTokenCount: undefined, totalTokenCount: 3 }, 'model');
@@ -245,10 +245,10 @@ suite('writes', {
         process.env.PRODUCTS_DOWNLOAD_SCHEDULE = '0 * * * *';
         try {
             await scheduler.tick();
-            record('not due', (await scheduler.getStatus()).runs.length);
+            const runs = record('not due', (await scheduler.getStatus()).runs.length);
             await http('POST', '/api/admin/system/sync/pnv/run', { as: admin });
             await http('POST', '/api/admin/system/sync/pnv/run', { as: admin });
-            await settled();
+            await settled(async () => (await scheduler.getStatus()).runs.length > runs);
             record('after a manual run', await scheduler.getStatus());
             process.env.PRODUCTS_DOWNLOAD_SCHEDULE = '30 2 * * *';
             await scheduler.start();

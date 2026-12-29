@@ -1,17 +1,19 @@
 /** Progress of AI categorisation runs, one row per run key, and the log of model usage. */
-const { collection } = require('./database');
+const { sql } = require('../db');
+const { ai_categorization_runs: table, ai_analytics: usage } = require('../db/tables');
 
-const col = () => collection('ai_categorization_runs');
+const setProgress = (runKey, fields) => table.writeByKey(
+    [{ key: runKey, set: { ...fields, exportId: runKey } }], { column: 'export_id', subject: `${table.name}:${runKey}` }
+);
 
-const setProgress = (runKey, fields) => col().updateOne({ exportId: runKey }, { $set: fields }, { upsert: true });
-const find = (runKey) => col().findOne({ exportId: runKey }, { projection: { _id: 0 } });
-
-/** @returns {Promise<number>} runs changed */
-async function failRunning(error) {
-    const res = await col().updateMany({ status: 'running' }, { $set: { status: 'failed', error, updatedAt: new Date() } });
-    return res.modifiedCount || 0;
+async function find(runKey) {
+    const run = await table.findOne(sql`export_id = ${runKey}`);
+    if (!run) return null;
+    const { _id, ...fields } = run;
+    return fields;
 }
 
-const logUsage = (doc) => collection('aiAnalytics').insertOne({ ...doc });
+/** @returns {Promise<number>} runs changed */
+const failRunning = (error) => table.updateCount(sql`status = 'running'`, { status: 'failed', error, updatedAt: new Date() });
 
-module.exports = { setProgress, find, failRunning, logUsage };
+module.exports = { setProgress, find, failRunning, logUsage: usage.insert };

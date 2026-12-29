@@ -2,62 +2,58 @@
  * Which Shopify variant each of our SKUs is in a store, and what was last pushed to it
  * (`shopify_product_map`), one row per connection and SKU.
  */
-const { collection, oid } = require('./database');
+const { sql, lock } = require('../db');
+const { texts } = require('../db/table');
+const { shopify_product_map: table } = require('../db/tables');
 
-const col = () => collection('shopify_product_map');
+const idOf = (connectionId) => String(connectionId).toLowerCase();
+const of = (connectionId) => sql`connection_id = ${idOf(connectionId)}`;
 
-const list = (connectionId) => col().find({ connectionId: oid(connectionId) }).toArray();
-const listByState = (connectionId, state) => col().find({ connectionId: oid(connectionId), state }).toArray();
-const listByShopifyProducts = (connectionId, productIds) => col().find({ connectionId: oid(connectionId), shopifyProductId: { $in: productIds } }).toArray();
+/** Writers of one store's map take turns, so a SKU never gets two rows and writers never block each other. */
+const writers = (connectionId) => `${table.name}:${idOf(connectionId)}`;
+const write = (connectionId, run) => sql.begin(async (tx) => {
+    await lock(tx, writers(connectionId));
+    return run({ db: tx });
+});
+
+const list = (connectionId) => table.find(of(connectionId));
+const listByState = (connectionId, state) => table.find(sql`${of(connectionId)} AND state = ${state}`);
+const listByShopifyProducts = (connectionId, productIds) => table.find(sql`${of(connectionId)} AND shopify_product_id = ANY(${texts(productIds)})`);
 
 /** Creates or changes one row per SKU. @returns {Promise<number>} rows written */
 async function upsertMany(connectionId, rows) {
-    if (!rows.length) return 0;
-    const cid = oid(connectionId);
-    const res = await col().bulkWrite(rows.map((row) => ({
-        updateOne: {
-            filter: { connectionId: cid, sku: row.sku },
-            update: { $set: { connectionId: cid, ...row }, $setOnInsert: { createdAt: new Date() } },
-            upsert: true
-        }
-    })), { ordered: false });
-    return (res.upsertedCount || 0) + (res.modifiedCount || 0);
+    const { created, updated } = await table.writeByKey(rows.map((row) => ({
+        key: row.sku, set: { ...row, connectionId: idOf(connectionId) }, defaults: { createdAt: new Date() }
+    })), { column: 'sku', within: of(connectionId), subject: writers(connectionId) });
+    return created + updated;
 }
 
 /** Changes the given fields per SKU; an unknown SKU is skipped. */
 async function updateMany(connectionId, updates) {
-    if (!updates.length) return;
-    const cid = oid(connectionId);
-    await col().bulkWrite(updates.map(({ sku, fields }) => ({
-        updateOne: { filter: { connectionId: cid, sku }, update: { $set: fields } }
-    })), { ordered: false });
+    await table.writeByKey(updates.map(({ sku, fields }) => ({ key: sku, set: fields })), {
+        column: 'sku', within: of(connectionId), subject: writers(connectionId), insert: false
+    });
 }
 
 /** @returns {Promise<number>} rows changed */
-async function updateBySkus(connectionId, skus, fields) {
-    const res = await col().updateMany({ connectionId: oid(connectionId), sku: { $in: skus } }, { $set: fields });
-    return res.modifiedCount || 0;
-}
+const updateBySkus = (connectionId, skus, fields) => write(connectionId, (tx) => table.updateCount(
+    sql`${of(connectionId)} AND sku = ANY(${texts(skus)})`, fields, tx
+));
 
 /** @returns {Promise<number>} rows changed */
-async function updateByParents(connectionId, parentCodes, state, fields) {
-    const res = await col().updateMany({ connectionId: oid(connectionId), parentCode: { $in: parentCodes }, state }, { $set: fields });
-    return res.modifiedCount || 0;
-}
+const updateByParents = (connectionId, parentCodes, state, fields) => write(connectionId, (tx) => table.updateCount(
+    sql`${of(connectionId)} AND parent_code = ANY(${texts(parentCodes)}) AND state = ${state}`, fields, tx
+));
 
 /** @returns {Promise<Array<{state:string|null, count:number}>>} */
-const countByState = (connectionId) => col().aggregate([
-    { $match: { connectionId: oid(connectionId) } },
-    { $group: { _id: '$state', count: { $sum: 1 } } },
-    { $project: { _id: 0, state: '$_id', count: 1 } }
-]).toArray();
+const countByState = (connectionId) => sql`
+    SELECT state, count(*)::int AS count FROM shopify_product_map WHERE ${of(connectionId)} GROUP BY state ORDER BY min(seq)`;
 
 /** @returns {Promise<number>} rows deleted */
-async function removeBySkus(connectionId, skus) {
-    const res = await col().deleteMany({ connectionId: oid(connectionId), sku: { $in: skus } });
-    return res.deletedCount || 0;
-}
+const removeBySkus = async (connectionId, skus) => (await write(connectionId, (tx) => table.remove(
+    sql`${of(connectionId)} AND sku = ANY(${texts(skus)})`, tx
+))).length;
 
-const removeByConnection = (connectionId) => col().deleteMany({ connectionId: oid(connectionId) });
+const removeByConnection = (connectionId) => write(connectionId, (tx) => table.remove(of(connectionId), tx));
 
 module.exports = { list, listByState, listByShopifyProducts, upsertMany, updateMany, updateBySkus, updateByParents, countByState, removeBySkus, removeByConnection };
