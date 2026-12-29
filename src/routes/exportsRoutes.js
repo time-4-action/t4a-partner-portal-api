@@ -1,8 +1,11 @@
 const express = require('express');
 const router = express.Router();
+const jwtCheck = require('../middleware/auth0');
+const requireExportRole = require('../middleware/requireExportRole');
 const exportsController = require('../controllers/exportsController');
 
-// GET /api/products - Retrieves all products
+router.use(jwtCheck, requireExportRole);
+
 router.get('/', exportsController.getAllExports);
 router.post('/', exportsController.createExport);
 router.get('/:id/ai-status', exportsController.getAiStatus);
