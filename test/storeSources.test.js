@@ -220,3 +220,14 @@ test('the Sources API works for the store\'s own sources and shows nothing of an
     assert.equal(created.status, 422);
 });
 const fetchPatch = (path, body, headers) => api('PATCH', path, { body, headers });
+
+test('product facts for the Sources API come from the store\'s own feeds and the catalogue', async () => {
+    const { supplierFacts } = require('../src/services/ai/productAutofill.service');
+    await seedFeeds();
+    const id = await store.seed('shopify_connections', connection('ana', SHOP, { config: { scopes: [feedScope('feed_ana'), feedScope('feed_ben')] } }));
+    const [conn] = await store.rows('shopify_connections');
+    await store.seed('shopify_product_map', ...['ANA-1', 'BEN-1'].map((sku) => ({ connectionId: conn._id, sku, parentCode: `P-${sku}`, shopifyProductId: sku })));
+    const facts = await supplierFacts({ ...conn, _id: id }, ['ANA-1', 'BEN-1']);
+    assert.deepEqual([...facts.keys()], ['ANA-1']);
+    assert.equal(facts.get('ANA-1').supplier_name, 'ANA-1');
+});
