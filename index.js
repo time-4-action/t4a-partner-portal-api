@@ -25,6 +25,7 @@ const PORT = process.env.PORT || 3000;
 
 const startServer = async () => {
 
+  await database.assertHasData();
   await database.migrate();
   await exportConfigs.backfillOwners();
 

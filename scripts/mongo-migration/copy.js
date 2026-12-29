@@ -184,7 +184,8 @@ async function copyFromMongo(mongo, { dryRun = false } = {}) {
     const collections = [];
     const names = (await mongo.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name).filter((n) => !n.startsWith('system.'));
     const ours = Object.keys(tables).map((t) => COLLECTION_OF[t] ?? t);
-    const ok = () => collections.every((c) => c.errors.length === 0);
+    const empty = () => collections.every((c) => c.documents === 0);
+    const ok = () => !empty() && collections.every((c) => c.errors.length === 0);
     try {
         await sql.begin(async (tx) => {
             await withoutTimeLimit(tx);
@@ -195,12 +196,14 @@ async function copyFromMongo(mongo, { dryRun = false } = {}) {
                 await copyCollection(tx, mongo.collection(COLLECTION_OF[table.name] ?? table.name), table, collections);
             }
             if (dryRun || !ok()) throw new Rollback();
+            // The service only starts on a database that has this table.
+            await tx`CREATE TABLE IF NOT EXISTS copy_finished (finished_at timestamptz NOT NULL DEFAULT now(), documents jsonb NOT NULL)`;
+            await tx`INSERT INTO copy_finished (documents) VALUES (${json(Object.fromEntries(collections.map((c) => [c.table, c.documents])))})`;
         });
     } catch (error) {
         if (!(error instanceof Rollback)) throw error;
     }
-    const empty = collections.every((c) => c.documents === 0);
-    return { ok: ok() && !empty, empty, collections, ignored: names.filter((n) => !ours.includes(n)).sort() };
+    return { ok: ok(), empty: empty(), collections, ignored: names.filter((n) => !ours.includes(n)).sort() };
 }
 
 function print({ ok, empty, collections, ignored }, dryRun) {

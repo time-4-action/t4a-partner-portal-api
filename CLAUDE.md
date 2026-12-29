@@ -109,6 +109,8 @@ PostgreSQL through the `postgres` package, plain SQL, no ORM. **Every query live
 
 Every table is `id text`, `seq`, `doc jsonb` plus columns generated from `doc` for whatever is filtered, sorted or unique. `doc` is the whole document, because a missing field and null mean different things to filters and to API clients. To filter or sort on another field, add a generated column in a new migration. Dates in `doc` are ISO text and come back as `Date` only for the keys listed in `src/db/tables.js`: add a new date field there. Reads go through `retryRead`, which waits about two seconds for a lost connection; writes are never repeated, because one whose answer got lost may be stored. `postgres` is pinned: before raising it, run `test/db/outage.db.js`, since version 3 ends the process when a connection is lost inside a transaction. Writers of many rows take an advisory lock (`lock`), so they never deadlock or create the same key twice.
 
+The service only starts on a database with the table `copy_finished`, which `scripts/mongo-migration/copy.js` writes together with the data; `ALLOW_EMPTY_DATABASE=on` allows a new, empty one for local work. Keep that check when the folder goes.
+
 `scripts/mongo-migration/` is the one-time move from MongoDB; delete it, the `mongodb` package and `test:db:mongo` once the old database is gone.
 
 | Table | Purpose |

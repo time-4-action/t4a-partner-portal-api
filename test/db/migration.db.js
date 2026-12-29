@@ -3,13 +3,17 @@ require('../support/env');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const { once } = require('node:events');
 
 const mongoUrl = process.env.TEST_MONGO_URL;
 process.env.TEST_BACKEND = '';
 const backend = require('../support/backend');
 const { seeds } = require('../support/fixtures');
-const { sql } = require('../../src/db');
+const db = require('../../src/db');
+const { tryStart } = require('../support/service');
+
+const { sql } = db;
 const tables = require('../../src/db/tables');
 
 const HEX = /^[0-9a-f]{24}$/;
@@ -139,6 +143,44 @@ test('copy and comparison', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' },
             const { code, output } = await run('copy.js');
             assert.equal(code, 1);
             assert.match(output, /none of this service's data/);
+            assert.equal((await sql`SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'`)[0].n, 0);
+        });
+
+        await t.test('the service starts after a finished copy and after nothing else', async () => {
+            const starts = async () => {
+                const service = await tryStart({ MONGO_URI: mongoUrl, MONGO_DB_NAME: backend.name });
+                if (!service.healthy) assert.match(service.output, /no finished copy of the data/);
+                return service.healthy;
+            };
+            await reset();
+            assert.equal((await run('copy.js', '--dry-run')).code, 0);
+            assert.equal(await starts(), false, 'a dry run');
+
+            // The copy is killed at its last table, when all the others are written.
+            await db.migrate();
+            const last = Object.keys(tables).at(-1);
+            await sql.begin(async (tx) => {
+                await tx`LOCK TABLE ${tx(last)} IN ACCESS EXCLUSIVE MODE`;
+                const copy = spawn(process.execPath, [path.join(KIT, 'copy.js')], { env: { MONGO_URI: mongoUrl, MONGO_DB_NAME: backend.name, DATABASE_URL: process.env.DATABASE_URL } });
+                const ended = once(copy, 'exit');
+                for (;;) {
+                    const [{ waiting }] = await sql`
+                        SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE NOT l.granted AND c.relname = ${last}
+                            AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())) AS waiting`;
+                    if (waiting) break;
+                    assert.equal(copy.exitCode, null, 'the copy waits for the table');
+                    await new Promise((r) => { setTimeout(r, 20); });
+                }
+                copy.kill('SIGKILL');
+                await ended;
+            });
+            assert.equal(await starts(), false, 'a copy that was cut off');
+            assert.equal(await rowCount(), 0);
+
+            assert.equal((await run('copy.js')).code, 0);
+            const [{ documents }] = await sql`SELECT documents FROM copy_finished`;
+            assert.equal(Object.values(documents).reduce((a, b) => a + b, 0), seeded);
+            assert.equal(await starts(), true, 'the finished copy');
         });
 
         await t.test('the copy loads nothing that could send something', async () => {

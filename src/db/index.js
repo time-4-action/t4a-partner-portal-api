@@ -83,6 +83,19 @@ async function applyMigrations(tx) {
 /** Safe with several processes starting at once. */
 const migrate = () => sql.begin(applyMigrations);
 
+/**
+ * Stops the start on a database that did not get the service's data. The service would look healthy
+ * on an empty one, and its schedulers would work on live stores without knowing what is in them.
+ * `copy_finished` is written by scripts/mongo-migration/copy.js in the same transaction as the data.
+ * Only a new database may start without it, and never while MONGO_URI says there is data to bring over.
+ */
+async function assertHasData() {
+    const [{ copied }] = await sql`SELECT to_regclass('copy_finished') IS NOT NULL AS copied`;
+    if (copied || (process.env.ALLOW_EMPTY_DATABASE === 'on' && !process.env.MONGO_URI)) return;
+    throw new Error('This database has no finished copy of the data, so the service does not start. Run scripts/mongo-migration/copy.js first, '
+        + 'or check DATABASE_URL. For a new, empty database set ALLOW_EMPTY_DATABASE=on and leave MONGO_URI unset.');
+}
+
 const ping = () => sql`SELECT 1`;
 
 async function close() {
@@ -91,4 +104,4 @@ async function close() {
     await open?.end({ timeout: 5 });
 }
 
-module.exports = { POOL_SIZE, sql, retryRead, isConnectionLost, isDatabaseFailure, lock, withoutTimeLimit, applyMigrations, migrate, ping, close };
+module.exports = { POOL_SIZE, sql, retryRead, isConnectionLost, isDatabaseFailure, lock, withoutTimeLimit, applyMigrations, migrate, assertHasData, ping, close };
