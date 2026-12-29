@@ -170,15 +170,14 @@ function toPublic(conn) {
 }
 
 /**
- * How a shop stands towards one portal account: `own` is that account's connection when it is
- * linked now (`active`, or `error` = waiting for a reconnect), `inUse` is true when the shop is
- * active under any account and `inUseByOther` when that is a different one.
+ * How a shop stands towards one portal account: `own` is that account's active connection,
+ * `inUse` is true when the shop is active under any account and `inUseByOther` when it is active
+ * under a different one.
  */
 async function getShopOwnership(shopDomain, ownerSub) {
-    const rows = (await findRawByShopDomain(shopDomain)).filter((r) => r.ownerSub);
-    const active = rows.filter((r) => r.status === 'active');
+    const active = (await findRawByShopDomain(shopDomain)).filter((r) => r.ownerSub && r.status === 'active');
     return {
-        own: rows.find((r) => r.ownerSub === ownerSub && ['active', 'error'].includes(r.status)) || null,
+        own: active.find((r) => r.ownerSub === ownerSub) || null,
         inUse: active.length > 0,
         inUseByOther: active.some((r) => r.ownerSub !== ownerSub)
     };
@@ -190,7 +189,7 @@ async function getShopOwnership(shopDomain, ownerSub) {
  */
 async function assertShopAvailable(shopDomain, ownerSub) {
     const { own, inUseByOther } = await getShopOwnership(shopDomain, ownerSub);
-    if (inUseByOther && own?.status !== 'active') {
+    if (inUseByOther && !own) {
         throw Object.assign(
             new Error('This store is already connected to another portal account. Disconnect it there first, or uninstall the app in Shopify, then connect it again.'),
             { code: 'STORE_IN_USE' }
@@ -408,8 +407,9 @@ async function findRawByShopDomain(shopDomain) {
  * Creates (or refreshes) a PENDING connection for an approved install that nobody has linked yet:
  * the merchant came from the App URL, or a portal user started it (`startedBy`, their Auth0 sub;
  * only that account can then claim it). `customApp` carries the credentials of a bring-your-own app.
- * We hold the token but have no owner yet. `ownerSub` is null and `status` is 'pending'; the row is claimed (→ active) when an
- * approved partner signs in, or uninstalled+deleted on decline / by the cleanup sweep. Keyed by
+ * We hold the token but have no owner yet. `ownerSub` is null and `status` is 'pending'; the row is
+ * claimed (→ active) when an approved partner signs in, or uninstalled+deleted on decline / by the
+ * cleanup sweep. Keyed by
  * `(ownerSub: null, shopDomain)` so a repeat install just refreshes the same pending row rather
  * than duplicating (and `createdAt` is bumped so the sweep clock restarts on each attempt).
  * @returns {Promise<Object>} the public-shaped pending connection
@@ -449,8 +449,8 @@ async function createPendingConnection({ shopDomain, accessToken, refreshToken, 
 /**
  * Binds a pending connection to a signed-in (approved) portal user, making it active. Authorized
  * by the one-time claim token (its hash). Refused when another account started the install
- * (FORBIDDEN) or the shop is active under another account (STORE_IN_USE). Idempotent — a double submit (RSC re-render / refresh)
- * after the first claim returns the now-active connection instead of erroring. If the user already
+ * (FORBIDDEN) or the shop is active under another account (STORE_IN_USE). Idempotent — a double
+ * submit (RSC re-render / refresh) after the first claim returns the now-active connection instead of erroring. If the user already
  * owns a row for this shop (a reconnect), the fresh token is moved onto it and the pending row is
  * dropped, so the `(ownerSub, shopDomain)` unique index is never violated.
  * @returns {Promise<Object>} the public-shaped active connection
@@ -515,12 +515,13 @@ async function claimPendingConnection({ shopDomain, claimTokenHash, ownerSub, ow
 
 /**
  * True when the app a pending connection belongs to is in use by a linked connection of the same
- * shop. Such a pending row is only dropped: uninstalling the app would cut off the linked store.
+ * shop, also one waiting for a reconnect (`error`). Such a pending row is only dropped: uninstalling
+ * the app would cut off the linked store.
  */
 async function isAppInUse(pending) {
     const app = (c) => (c.authMethod === 'custom_oauth' ? c.appClientId : (c.authMethod || 'oauth'));
     return (await findRawByShopDomain(pending.shopDomain))
-        .some((r) => r.ownerSub && r.status === 'active' && app(r) === app(pending));
+        .some((r) => r.ownerSub && ['active', 'error'].includes(r.status) && app(r) === app(pending));
 }
 
 /**

@@ -345,8 +345,9 @@ exports.entry = async (req, res) => {
 
 /**
  * GET /shopify/callback — OAuth redirect target. Verifies, persists, then 302s the browser
- * back to the portal UI, where a store that is new to the account is claimed while signed in. On error, redirects with a `?shopify=error` flag rather than a raw 500
- * (it's a user-facing browser navigation, not an API call).
+ * back to the portal UI, where a store that is new to the account is claimed while signed in. On
+ * error, redirects with a `?shopify=error` flag rather than a raw 500 (it's a user-facing browser
+ * navigation, not an API call).
  */
 exports.callback = async (req, res) => {
     const returnUrl = process.env.SHOPIFY_PORTAL_RETURN_URL || '/';
@@ -389,7 +390,7 @@ exports.callback = async (req, res) => {
 /**
  * GET /shopify/callback-custom — OAuth redirect target for a CUSTOM_OAUTH (Prerelease) install.
  * Verifies + persists using the customer's own app credentials, then 302s the browser back to the
- * Prerelease page. On error, redirects with `?shopify=error` rather than a raw 500.
+ * Prerelease page, which claims a store that is new to the account. On error, redirects with `?shopify=error` rather than a raw 500.
  */
 exports.callbackCustom = async (req, res) => {
     const returnUrl = prereleaseReturnUrl();

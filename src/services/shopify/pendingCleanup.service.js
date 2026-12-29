@@ -58,8 +58,8 @@ async function runSweep() {
     let swept = 0;
     for (const conn of stale) {
         // Best-effort self-uninstall so the app is removed from the merchant's admin too, unless the
-        // store has been linked through the same app since. The token
-        // may already be invalid (manual uninstall) — we still drop our row below either way.
+        // store is linked through the same app. The token may already be invalid (manual uninstall)
+        // — we still drop our row below either way.
         try {
             if (!(await connectionService.isAppInUse(conn))) {
                 const token = await tokenService.getValidAccessToken(conn._id);

@@ -115,8 +115,8 @@ async function holdForClaim(tokens, startedBy, customApp = null) {
 
 /**
  * Handles the OAuth callback. Verifies hmac + state, then:
- *   • A store that is already the account's own (a reconnect): refreshes its tokens in place.
- *   • Any other store: persists a PENDING connection (ownerSub=null) bound to a one-time claim
+ *   • A store that is active under the account that started: refreshes its tokens in place.
+ *   • Any other store, also one waiting for a reconnect: persists a PENDING connection (ownerSub=null) bound to a one-time claim
  *     token. The browser goes to the portal, and the claim made there while signed in links the
  *     store. When a portal user started the install only that account can claim it; when the
  *     merchant came from the App URL, any approved partner with the claim token can, and a
@@ -170,11 +170,11 @@ async function handleCallback(query) {
 
     const tokens = await exchangeCode(normalized, code);
 
-    // Not linked to this account yet: hold the tokens in a PENDING connection until somebody signed
+    // Not active under this account: hold the tokens in a PENDING connection until somebody signed
     // in to the portal claims it.
     if (!own) return holdForClaim(tokens, payload.sub);
 
-    // The account's own store, reconnected: refresh its tokens in place.
+    // Active under this account already: refresh its tokens in place.
     const connection = await connectionService.upsertConnection({
         ownerSub: payload.sub,
         ownerEmail: payload.email,
@@ -227,7 +227,7 @@ function buildCustomInstallUrl({ shopInput, sub, email, clientId, registrationId
  * app registration → its client secret); only then can we verify Shopify's HMAC and exchange the
  * code, both with the customer's OWN app credentials. On success the connection is persisted with
  * `authMethod:'custom_oauth'` (+ the app's id/secret for later refresh & webhook verification),
- * pending until claimed unless it is a reconnect, and the one-time registration is deleted.
+ * pending until claimed unless it is active already, and the one-time registration is deleted.
  * @param {Object} query - parsed callback query (`code`, `shop`, `state`, `hmac`, ...)
  * @returns {Promise<{ pending: true, shop: string, claimToken: string } | { connection: Object, webhooks: Object }>}
  */
