@@ -88,6 +88,18 @@ const generateProductsTsv = async (exportId) => {
 };
 
 /**
+ * The feeds whose products a person may see and categorize: `null` = all of them (staff), else the
+ * ids of their own feeds.
+ * @param {{ sub?: string, staff?: boolean }} viewer
+ */
+const visibleFeedIds = async ({ sub, staff } = {}) => {
+    if (staff) return null;
+    if (!sub) return [];
+    const { listSourcesForUser } = require('./external/ownSource.service');
+    return (await listSourcesForUser(sub)).map((f) => f.feedId);
+};
+
+/**
  * Products governed by a category set, for the Categories page review table. This spans BOTH
  * catalogues: Patrik's shared `products` and the `external_products` rows of every Own Source
  * feed that has AI categorization switched ON for this set (plus any feed row still carrying a
@@ -95,13 +107,14 @@ const generateProductsTsv = async (exportId) => {
  * cleared). Switching a feed on in its settings is what makes its products appear here.
  *
  * Each row carries `sourceType`/`sourceName` so the UI can label where a product came from.
+ * Feed products are listed for the owner of the feed and for staff only.
  */
-const getProductsWithAiCategoriesForExport = async (exportId) => {
+const getProductsWithAiCategoriesForExport = async (exportId, viewer) => {
     const db = getDb();
     const projection = { _id: 1, code: 1, token: 1, product_name: 1, ai_categories: 1 };
 
     const { listFeedIdsForAiExport } = require('./external/ownSource.service');
-    const feedIds = await listFeedIdsForAiExport(exportId);
+    const [feedIds, visible] = await Promise.all([listFeedIdsForAiExport(exportId), visibleFeedIds(viewer)]);
 
     const [products, externals] = await Promise.all([
         db.collection('products')
@@ -112,6 +125,7 @@ const getProductsWithAiCategoriesForExport = async (exportId) => {
             .find(
                 {
                     active: { $ne: false },
+                    ...(visible ? { feedId: { $in: visible } } : {}),
                     $or: [
                         ...(feedIds.length ? [{ feedId: { $in: feedIds } }] : []),
                         { 'ai_categories.exportId': exportId }
@@ -142,23 +156,25 @@ const getProductsWithAiCategoriesForExport = async (exportId) => {
 /**
  * Resolves which collection an AI-category product id lives in. Ids are ObjectIds unique to their
  * collection, so "look in `products`, else `external_products`" is unambiguous and keeps the
- * Categories page from having to know where a row came from.
+ * Categories page from having to know where a row came from. A product of a feed the viewer may
+ * not see counts as not found.
  */
-const _aiCategoryCollection = async (productId) => {
+const _aiCategoryCollection = async (productId, viewer) => {
     const db = getDb();
     const _id = new ObjectId(productId);
     if (await db.collection('products').countDocuments({ _id }, { limit: 1 })) {
         return db.collection('products');
     }
-    if (await db.collection('external_products').countDocuments({ _id }, { limit: 1 })) {
+    const visible = await visibleFeedIds(viewer);
+    if (await db.collection('external_products').countDocuments({ _id, ...(visible ? { feedId: { $in: visible } } : {}) }, { limit: 1 })) {
         return db.collection('external_products');
     }
     return null;
 };
 
-const setProductAiCategory = async (productId, exportId, categoryId, categoryName) => {
+const setProductAiCategory = async (productId, exportId, categoryId, categoryName, viewer) => {
     if (!ObjectId.isValid(productId)) return null;
-    const col = await _aiCategoryCollection(productId);
+    const col = await _aiCategoryCollection(productId, viewer);
     if (!col) return null;
     await col.updateOne(
         { _id: new ObjectId(productId) },
@@ -173,9 +189,9 @@ const setProductAiCategory = async (productId, exportId, categoryId, categoryNam
     );
 };
 
-const removeProductAiCategory = async (productId, exportId) => {
+const removeProductAiCategory = async (productId, exportId, viewer) => {
     if (!ObjectId.isValid(productId)) return null;
-    const col = await _aiCategoryCollection(productId);
+    const col = await _aiCategoryCollection(productId, viewer);
     if (!col) return null;
     return col.findOneAndUpdate(
         { _id: new ObjectId(productId) },
@@ -184,13 +200,15 @@ const removeProductAiCategory = async (productId, exportId) => {
     );
 };
 
-const clearAllAiCategoriesForExport = async (exportId) => {
+/** Clears a set's categories from the shared catalogue and from the feeds the viewer may see. */
+const clearAllAiCategoriesForExport = async (exportId, viewer) => {
     const db = getDb();
+    const visible = await visibleFeedIds(viewer);
     const filter = { 'ai_categories.exportId': exportId };
     const update = { $pull: { ai_categories: { exportId } } };
     const [patrik, external] = await Promise.all([
         db.collection('products').updateMany(filter, update),
-        db.collection('external_products').updateMany(filter, update),
+        db.collection('external_products').updateMany({ ...filter, ...(visible ? { feedId: { $in: visible } } : {}) }, update),
     ]);
     return (patrik.modifiedCount || 0) + (external.modifiedCount || 0);
 };
@@ -314,6 +332,7 @@ const searchProducts = async (query, exportId = null, { includeUnpublished = fal
 };
 
 module.exports = {
+    visibleFeedIds,
     getAllProducts,
     getProductByIdentifier,
     generateProductsTsv,

@@ -88,6 +88,12 @@ async function touchLastActive(ownerSub, email = null) {
     }
 }
 
+/** The email a partner last signed in with, or null. */
+async function getPartnerEmail(ownerSub) {
+    const row = await getDb().collection(ROLLUP_COLLECTION).findOne({ ownerSub });
+    return row?.email || null;
+}
+
 /**
  * Creates indexes for the activity collections. Called once at startup.
  */
@@ -110,5 +116,6 @@ module.exports = {
     EVENT_TYPES,
     recordActivity,
     touchLastActive,
+    getPartnerEmail,
     ensureIndexes
 };

@@ -60,13 +60,17 @@ exports.getExportById = async (req, res) => {
 // The UI polls this while a run is going to render live progress (batches/products/errors).
 const { getRunStatus, feedRunKey } = require("../services/ai/categoryIdentification.service");
 const { listFeedIdsForAiExport } = require("../services/external/ownSource.service");
+const { visibleFeedIds } = require("../services/product.service");
+const { isStaff } = require("../utils/staff");
 
 exports.getAiStatus = async (req, res) => {
     try {
         const exportId = req.params.id;
         // A category set can also govern Own Source feeds that switched categorization on (each
-        // categorized under its own run key), so the page shows the catalogue run AND each feed's.
-        const feedIds = await listFeedIdsForAiExport(exportId);
+        // categorized under its own run key), so the page shows the catalogue run AND each feed's:
+        // the feeds of the person asking, or all of them for staff.
+        const visible = await visibleFeedIds({ sub: req.auth?.payload?.sub, staff: isStaff(req) });
+        const feedIds = (await listFeedIdsForAiExport(exportId)).filter((id) => !visible || visible.includes(id));
         const [run, feedRuns] = await Promise.all([
             getRunStatus(exportId),
             Promise.all(feedIds.map(async (feedId) => ({

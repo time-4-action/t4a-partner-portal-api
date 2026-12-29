@@ -197,11 +197,12 @@ async function titleSample(scope, sets) {
 
 /**
  * The field list for one scope (or for a kind, when `scope` is a bare `{type, …}`), with the
- * store's live choices baked into the selects.
+ * store's live choices baked into the selects. `ownFeed: false` = the scope names a feed of
+ * another account, whose sets and products are not described.
  */
-async function describeFields(scope, facts, pricelists) {
-    const sets = await categorySetOptions(scope);
-    const sample = await titleSample(scope, sets);
+async function describeFields(scope, facts, pricelists, { ownFeed = true } = {}) {
+    const sets = ownFeed ? await categorySetOptions(scope) : [];
+    const sample = ownFeed ? await titleSample(scope, sets) : null;
     const pricelistOptions = pricelists.map((p) => ({ value: p, label: p }));
     const fields = [
         { key: 'locationId', label: 'Location', type: 'select', required: true, group: G_STORE,
@@ -552,6 +553,11 @@ async function context(connection, { withFacts = true } = {}) {
     return { kinds, facts, pnvStatus, feedsById, pricelists: names };
 }
 
+/** False when the scope names a feed that is not one of the tenant's own. */
+function isOwnFeed(scope, ctx) {
+    return scope.type !== 'own_source' || ctx.feedsById.has(scope.feedId);
+}
+
 /** The connection with every scope carrying an id. */
 async function loadTenant(connectionId) {
     const raw = await connectionService.getConnectionWithToken(connectionId);
@@ -618,7 +624,7 @@ async function getSource(connectionId, sourceId) {
     const summary = await summarize(connection, scope, ctx);
     return {
         ...summary,
-        fields: await describeFields(scope, ctx.facts, ctx.pricelists),
+        fields: await describeFields(scope, ctx.facts, ctx.pricelists, { ownFeed: isOwnFeed(scope, ctx) }),
         values: valuesFor(connection, scope, ctx.facts),
         createdAt: null,
         updatedAt: connection.updatedAt ? new Date(connection.updatedAt).toISOString() : null,
@@ -682,7 +688,7 @@ async function updateSource(connectionId, sourceId, { name, enabled, values }) {
     const connection = await loadTenant(connectionId);
     const current = findScope(connection, sourceId);
     const ctx = await context(connection);
-    const fields = await describeFields(current, ctx.facts, ctx.pricelists);
+    const fields = await describeFields(current, ctx.facts, ctx.pricelists, { ownFeed: isOwnFeed(current, ctx) });
     let next = { ...current };
     const errors = [];
     if (name !== undefined) {

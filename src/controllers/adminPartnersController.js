@@ -10,11 +10,15 @@ const { getDb } = require('../services/db/mongo.service');
 
 const DOWNLOADS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Drops encrypted tokens / claim hashes from a connection doc. */
+/** Drops encrypted tokens and secrets, and claim / key hashes, from a connection doc. */
 function publicConnection(c) {
     if (!c) return c;
-    const { accessTokenEnc, refreshTokenEnc, claimTokenHash, ...rest } = c;
-    return { ...rest, _id: c._id?.toString?.() ?? c._id };
+    const { accessTokenEnc, refreshTokenEnc, appClientSecretEnc, claimTokenHash, apiKeys, ...rest } = c;
+    return {
+        ...rest,
+        ...(apiKeys ? { apiKeys: apiKeys.map(({ keyHash, ...key }) => key) } : {}),
+        _id: c._id?.toString?.() ?? c._id
+    };
 }
 
 /** Drops the feed auth token from an own_source doc. */

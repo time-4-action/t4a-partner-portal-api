@@ -57,11 +57,14 @@ async function runSweep() {
 
     let swept = 0;
     for (const conn of stale) {
-        // Best-effort self-uninstall so the app is removed from the merchant's admin too. The token
+        // Best-effort self-uninstall so the app is removed from the merchant's admin too, unless the
+        // store has been linked through the same app since. The token
         // may already be invalid (manual uninstall) — we still drop our row below either way.
         try {
-            const token = await tokenService.getValidAccessToken(conn._id);
-            await shopifyApi.uninstallApp(conn.shopDomain, token);
+            if (!(await connectionService.isAppInUse(conn))) {
+                const token = await tokenService.getValidAccessToken(conn._id);
+                await shopifyApi.uninstallApp(conn.shopDomain, token);
+            }
         } catch (err) {
             console.warn(`[shopify-cleanup] uninstall failed for ${conn.shopDomain} (continuing):`, err.code || err.message);
         }
