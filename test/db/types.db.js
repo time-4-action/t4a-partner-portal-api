@@ -114,3 +114,17 @@ test('a value JSON cannot hold is refused and nothing is stored', async () => {
     }), /Cannot store a bigint/);
     assert.deepEqual(await tables.products.find(), []);
 });
+
+test('of two products with one code in a feed, the same one gets the AI category as before', async () => {
+    await backend.clear();
+    const docs = ['b', 'a', 'c'].map((externalId) => ({ feedId: 'f', externalId, code: 'SAME', ai_categories: [] }));
+    const change = ['f', [{ code: 'SAME', category: { exportId: 's', categoryId: 'c' } }]];
+    const changed = (rows) => rows.filter((d) => d.ai_categories.length).map((d) => d.externalId);
+    await tables.external_products.insertMany(docs);
+    await repositories.externalProducts.replaceAiCategories(...change);
+    assert.deepEqual(changed(await tables.external_products.find()), ['a']);
+    if (!old) return;
+    await old.database.collection('external_products').insertMany(structuredClone(docs));
+    await old.externalProducts.replaceAiCategories(...change);
+    assert.deepEqual(changed(await old.database.collection('external_products').find({}).toArray()), ['a']);
+});

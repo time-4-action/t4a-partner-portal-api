@@ -38,6 +38,8 @@ function generator(seed) {
     const id = () => (0x6a0000000000 + (++last)).toString(16).padStart(24, '0');
 
     const TEXT = ['a', 'A', 'b', 'B1', 'č', 'Č', 'a.b', 'a b', '', '12', '100%', 'x_y'];
+    /** The feed schema only lets non-empty text through. */
+    const EXTERNAL_IDS = [...TEXT, 12].map((v) => (v === '' || typeof v !== 'string' ? `id ${v}` : v));
     const text = () => maybe(...TEXT, 12, 1.5);
     const name = () => maybe(...TEXT); // sorted by, and always text
     const flag = () => maybe(true, false);
@@ -57,7 +59,7 @@ function generator(seed) {
 
     const data = {
         products: many(14, () => ({ _id: id(), ...doc({ ...productFields(), pricelist: maybe(pricelist()) }) })),
-        external_products: unique(many(14, () => ({ _id: id(), ...doc({ ...productFields(), child_products: maybe(many(3, () => doc({ ...variant(), pricelist: maybe([{ name: 'Feed', valid_from: '2025-01-02T00:00:00.000Z', price: 1 }]) }))), feedId: pick(['f1', 'f2', 'f3']), externalId: pick([...TEXT, 12]), importRunId: maybe('run1', 'run2'), importedAt: date() }) })), (d) => JSON.stringify([d.feedId, d.externalId])),
+        external_products: unique(many(14, () => ({ _id: id(), ...doc({ ...productFields(), child_products: maybe(many(3, () => doc({ ...variant(), pricelist: maybe([{ name: 'Feed', valid_from: '2025-01-02T00:00:00.000Z', price: 1 }]) }))), feedId: pick(['f1', 'f2', 'f3']), externalId: pick(EXTERNAL_IDS), importRunId: maybe('run1', 'run2'), importedAt: date() }) })), (d) => JSON.stringify([d.feedId, d.externalId])),
         own_sources: many(4, (_, i) => ({ _id: id(), ...doc({
             feedId: `f${i + 1}`, ownerSub: owner(), ownerEmail: maybe('a@example.com'), status: maybe('active', 'error', 'paused'), schedule: maybe({ enabled: true }, { enabled: true }, { enabled: false }, {}),
             nextRunAt: date(), lockedUntil: date(), runningBy: maybe('x'), createdAt: date(), health: pick([NOTHING, doc({ lastImportAt: date(), lastResult: maybe('ok', 'error') })]),
@@ -182,10 +184,7 @@ function calls(g) {
 const COUNTS_ONLY = new Set(['update', 'removeByConnection', 'setProgress', 'updateMany', 'save', 'ensure', 'backfillOwners']);
 
 /** Seeds that once showed a difference; they run every time. */
-const FOUND = [
-    426520007, // two AI categories for one code in one batch
-    106246818 // two products of a feed with the same code
-];
+const FOUND = [426520007]; // two AI categories for one code in one batch
 
 test('both databases give the same results', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' }, async () => {
     process.env.TEST_BACKEND = '';
