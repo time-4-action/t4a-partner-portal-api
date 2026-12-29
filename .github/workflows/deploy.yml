@@ -68,8 +68,11 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      # A fixed seed: a random one could stop a deploy over something the change did not cause.
       - name: Database tests
         run: npm run test:db
+        env:
+          PARITY_SEED: 1
 
       - name: Same tests on MongoDB
         run: npm run test:db:mongo

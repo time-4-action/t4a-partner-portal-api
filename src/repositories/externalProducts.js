@@ -82,7 +82,7 @@ async function replaceAiCategories(feedId, entries) {
                 UPDATE external_products AS p SET doc = doc_push(
                     doc_pull(p.doc, 'ai_categories', jsonb_build_object('exportId', c #> '{category,exportId}')), 'ai_categories', c -> 'category')
                 FROM jsonb_array_elements(${json(changes)}) AS c
-                WHERE p.id = (SELECT id FROM external_products WHERE feed_id = ${feedId} AND code = doc_text(c -> 'code') ORDER BY seq LIMIT 1)`;
+                WHERE p.id = (SELECT id FROM external_products WHERE feed_id = ${feedId} AND code = doc_text(c -> 'code') ORDER BY ${byExternalId()} LIMIT 1)`;
         }
     });
 }

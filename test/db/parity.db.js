@@ -182,7 +182,10 @@ function calls(g) {
 const COUNTS_ONLY = new Set(['update', 'removeByConnection', 'setProgress', 'updateMany', 'save', 'ensure', 'backfillOwners']);
 
 /** Seeds that once showed a difference; they run every time. */
-const FOUND = [426520007]; // two AI categories for one code in one batch
+const FOUND = [
+    426520007, // two AI categories for one code in one batch
+    106246818 // two products of a feed with the same code
+];
 
 test('both databases give the same results', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' }, async () => {
     process.env.TEST_BACKEND = '';
