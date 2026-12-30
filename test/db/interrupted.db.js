@@ -229,6 +229,7 @@ const WORK = {
         act: () => push(), between: () => stockIs(41, 'QT-77'), again: () => push()
     },
     'renewing a token': {
+        connection: ID.connC,
         async prepare() {
             await backend.update('own_sources', seeds.own_sources[0]._id, { ownerSub: seeds.shopify_connections[2].ownerSub });
             fakes.world.renewals = { [SHOP_C]: `refresh-${SHOP_C}` };
@@ -238,6 +239,7 @@ const WORK = {
         not: ['killed']
     },
     'claiming a store': {
+        connection: null,
         prepare: async () => {},
         act: () => claim(), again: () => claim()
     },
@@ -284,6 +286,7 @@ async function round(work, name, at) {
     fault = FAULTS[name];
     const died = new Promise((r) => { service.killed = r; });
     let error;
+    let left;
     await Promise.race([work.act().catch((e) => { error = e; }), died]);
     const seen = steps;
     steps = [];
@@ -297,12 +300,19 @@ async function round(work, name, at) {
         await idle(SHOP_A, SHOP_C);
         if (name === 'stopped for long') await wait(450);
         process.env.DATABASE_WAIT_MS = container ? '30000' : '5000';
+        // What the store's owner sees before the next run: it is over, and run and store say the same.
+        const id = work.connection === undefined ? ID.connA : work.connection;
+        const runs = (await backend.dump('shopify_sync_jobs')).filter((run) => run.connectionId === id);
+        const store = (await backend.dump('shopify_connections')).find((c) => c._id === id);
+        const last = runs.at(-1)?.status;
+        if (runs.some((run) => run.status === 'running')) left = 'a run is still running';
+        else if (['done', 'failed'].includes(last) && store.lastSyncStatus !== last) left = `the run is ${last}, the store says ${store.lastSyncStatus}`;
     }
     await work.between?.();
     await work.again();
     // A token that could not be stored is stored in the background.
     for (let i = 0; i < 400 && work.not && (await backend.dump('shopify_connections')).some((c) => c.accessTokenEnc && decryptToken(c.accessTokenEnc) === `token-${SHOP_C}`); i++) await wait(10);
-    return { seen, error, result: await look() };
+    return { seen, error, left, result: await look() };
 }
 
 /** Where two results differ, as `path: got, not wanted`. */
@@ -338,9 +348,10 @@ for (const [title, work] of Object.entries(WORK)) {
                 for (const [at, what] of calm.seen.entries()) {
                     const inTurn = names.filter((n) => applies(n, what) && !ALWAYS.has(n));
                     if (!applies(name, what) || (!wanted && !ALWAYS.has(name) && inTurn[at % inTurn.length] !== name)) continue;
-                    const { error, result } = await round(work, name, at);
+                    const { error, left, result } = await round(work, name, at);
                     const found = differences(result, calm.result);
                     if (SHORT.has(name) && error) found.unshift(`it failed: ${error.message}`);
+                    if (left) found.unshift(left);
                     if (found.length) wrong.push(`step ${at} (${what}):\n    ${found.slice(0, 8).join('\n    ')}`);
                 }
                 assert.deepEqual(wrong, [], wrong.join('\n\n'));
