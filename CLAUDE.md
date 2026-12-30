@@ -111,7 +111,7 @@ Every table is `id text`, `seq`, `doc jsonb` plus columns generated from `doc` f
 
 The service only starts on a database with the table `copy_finished`, which `scripts/mongo-migration/copy.js` writes together with the data; `ALLOW_EMPTY_DATABASE=on` allows a new, empty one for local work. Keep that check when the folder goes.
 
-Only one service works on a database (`src/db/instanceLock.js`): a second one waits, before it migrates or answers anything, until the first has ended.
+Only one service works on a database (`src/db/instanceLock.js`): a second one waits, before it migrates or answers anything, until the first has ended, and 5 seconds more.
 
 `scripts/mongo-migration/` is the one-time move from MongoDB; delete it, the `mongodb` package and `test:db:mongo` once the old database is gone.
 

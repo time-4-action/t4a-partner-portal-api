@@ -12,7 +12,8 @@ Used once, at go-live. Delete this folder, the `mongodb` package, `test:db:mongo
 
 `copy.js` and `compare.js` only read MongoDB, take their settings from the environment, and load no scheduler. `copy.js`
 loads nothing of the service but the database code; `compare.js` refuses connections to anything but the two databases
-and any write. Neither can send a message or reach a store.
+and any write. `way-back.js` changes only the status of stores in MongoDB. None of them can send a message or reach a
+store.
 
 ## The service does not start without a finished copy
 
@@ -110,7 +111,8 @@ whole store, so without a hold it sends old stock and prices to the shops. Keep 
 hold gets no stock.
 
 1. `docker compose stop`, and check that the container is gone or stopped.
-2. Give the MongoDB user the roles from step 3 of the go-live back.
+2. Give the MongoDB user the roles from step 3 of the go-live back. `MONGO_URI` and `MONGO_DB_NAME` must be in `data/.env`
+   again if step 9 already took them out.
 3. Set `EXTERNAL_SCHEDULER=off` and `PRODUCTS_DOWNLOAD_SCHEDULE=off` in `data/.env`. Write the old schedule down.
 4. **Before the old version starts**, put the stores on hold: `kit scripts/mongo-migration/way-back.js hold --dry-run`,
    read the list, then the same without `--dry-run`. It must exit with 0.
@@ -135,12 +137,13 @@ hold gets no stock.
 7. Check: every import and the refresh were successful, and some products in the portal have today's stock and prices.
    Look up which stores got new products from the new version (`shopify_product_map` in PostgreSQL, rows with a newer
    `createdAt` than the copy); they are not in the old product map, and the old version finds them by their SKU.
-8. `way-back.js release --dry-run`, then without `--dry-run`. It makes the noted stores active again, each one only when
-   the catalogue and every feed it sells were fetched after the hold, and names what is missing for the others. Repeat it
-   until it exits with 0. A store whose feed is paused or cannot be fetched stays on hold; for that one switch the source
-   off or decide by hand (`db.shopify_connections.updateOne({ shopDomain: '...' }, { $set: { status: 'active' } })` sends
-   it the old stock of that feed).
-9. Set both schedules back and restart. The next refresh and the next imports push to all stores.
+8. `kit scripts/mongo-migration/way-back.js release --dry-run`, then without `--dry-run`. It makes the noted stores
+   active again, each one only when the catalogue and every feed it sells were fetched after the hold, and names what
+   is missing for the others. Repeat it until it exits with 0. A store whose feed is paused or cannot be fetched stays
+   on hold; for that one switch the source off or decide by hand (`db.shopify_connections.updateOne({ shopDomain:
+   '...' }, { $set: { status: 'active' } })` sends it the old stock of that feed).
+9. Set both schedules back and run `docker compose up -d` with the same `APP_IMAGE`; `docker compose restart` would keep
+   the old settings. The missed refresh and the due imports then run at once and push to all stores.
 10. Look for stores in error. A store whose token the new version renewed must reconnect: Shopify no longer accepts the
     token in MongoDB.
 
