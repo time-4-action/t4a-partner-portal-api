@@ -135,4 +135,4 @@ function suite(name, scenarios) {
 
 const hmacOf = (query, secret) => crypto.createHmac('sha256', secret).update(Object.keys(query).sort().map((k) => `${k}=${query[k]}`).join('&')).digest('hex');
 
-module.exports = { suite, sleep, hmacOf };
+module.exports = { suite, settled, sleep, hmacOf };

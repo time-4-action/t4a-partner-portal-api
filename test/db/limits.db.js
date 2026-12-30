@@ -10,6 +10,7 @@ const backend = require('../support/backend');
 const fakes = require('../support/fakes');
 fakes.install();
 const { normalise } = require('../support/normalise');
+const { settled } = require('../support/scenario');
 const { seeds, ID, SHOP_A } = require('../support/fixtures');
 const db = require('../../src/db');
 const { sql } = db;
@@ -188,6 +189,7 @@ test('a feed import that is ended does not zero or delist anything', async () =>
     assert.deepEqual(fakes.outbound, [], 'and nothing goes to a store');
     assert.equal((await importer.runImport('feed_p7', {})).ok, true, 'the same feed is imported once the database keeps up');
     assert.notDeepEqual(await stock(), earlier);
+    await settled(); // that import pushes to its stores in the background
 });
 
 test('a push whose statement is ended sends a source completely or not at all, never a wrong stock', { timeout: 300_000 }, async (t) => {
