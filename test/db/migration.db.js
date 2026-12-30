@@ -273,6 +273,49 @@ test('copy and comparison', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' },
             assert.doesNotMatch(output.split('\n').filter((l) => /every document|fields /.test(l)).join('\n'), /private value/);
         });
 
+        await t.test('the way back holds the active stores until their own data is new', async () => {
+            await reset();
+            const stores = () => mongo.collection('shopify_connections');
+            const status = async () => Object.fromEntries((await stores().find().toArray()).map((c) => [c.shopDomain, c.status]));
+            const [feedStore, plainStore] = [seeds.shopify_connections[2], seeds.shopify_connections[1]];
+            await stores().insertOne({ shopDomain: 'broken.myshopify.com', ownerSub: 'x', status: 'error' });
+            await mongo.collection('own_sources').updateMany({}, { $set: { 'health.lastImportAt': new Date(Date.now() - 1000) } });
+            const before = await status();
+            const active = Object.keys(before).filter((shop) => before[shop] === 'active');
+            const others = Object.fromEntries(Object.entries(before).filter(([, s]) => !['active', 'pending'].includes(s)));
+            assert.ok(active.length >= 3 && Object.values(before).includes('pending'));
+
+            assert.equal((await run('way-back.js', 'release')).code, 1, 'nothing is on hold');
+            assert.equal((await run('way-back.js', 'hold', '--dry-run')).code, 0);
+            assert.deepEqual(await status(), before);
+            for (let i = 0; i < 2; i++) assert.equal((await run('way-back.js', 'hold')).code, 0, 'also twice');
+            const held = { ...others, ...Object.fromEntries(active.map((shop) => [shop, 'active-hold'])) };
+            assert.deepEqual(await status(), held);
+
+            // One is uninstalled meanwhile, and one is on hold for another reason.
+            await stores().insertOne({ shopDomain: 'not-ours.myshopify.com', ownerSub: 'x', status: 'active-hold' });
+            const nothing = await run('way-back.js', 'release');
+            assert.equal(nothing.code, 1);
+            assert.match(nothing.output, new RegExp(`${feedStore.shopDomain}: not fetched since the hold: the catalogue, feed feed_p7`));
+            const now = () => new Date(Date.now() + 1000);
+            const catalogue = (fields) => mongo.collection('scheduler_state').updateOne({ _id: 'pnv-products-sync' }, { $set: { lastStartedAt: now(), lastFinishedAt: now(), ...fields } }, { upsert: true });
+            await catalogue({ lastResult: 'error' });
+            assert.equal((await run('way-back.js', 'release')).code, 1, 'the refresh failed');
+            assert.deepEqual(await status(), { ...held, 'not-ours.myshopify.com': 'active-hold' });
+
+            await catalogue({ lastResult: 'ok' });
+            const some = await run('way-back.js', 'release');
+            assert.equal(some.code, 1, some.output);
+            assert.equal((await status())[plainStore.shopDomain], 'active');
+            assert.equal((await status())[feedStore.shopDomain], 'active-hold', 'its feed was not imported yet');
+
+            await mongo.collection('own_sources').updateOne({ feedId: 'feed_p7' }, { $set: { 'health.lastImportAt': now() } });
+            const rest = await run('way-back.js', 'release');
+            assert.equal(rest.code, 0, rest.output);
+            assert.deepEqual(await status(), { ...others, ...Object.fromEntries(active.map((shop) => [shop, 'active'])), 'not-ours.myshopify.com': 'active-hold' });
+            assert.equal(await mongo.collection('way_back').countDocuments(), 0);
+        });
+
         await t.test('a comparison that runs out of memory says so', async () => {
             await reset();
             await mongo.collection('products').insertMany(Array.from({ length: 300 }, (_, i) => ({ code: `big-${i}`, active: true, long_description: `${i} `.repeat(60_000) })));

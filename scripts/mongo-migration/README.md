@@ -7,9 +7,10 @@ Used once, at go-live. Delete this folder, the `mongodb` package, `test:db:mongo
 |---|---|
 | `copy.js` | Copies every document, reads each one back and compares it. `--dry-run` does the same and rolls back. |
 | `compare.js` | Compares every document of every table, then builds every export (CSV, JSON, XML) and the data of every Shopify push from both databases and compares them. |
+| `way-back.js` | Only for the way back: holds the stores in MongoDB while the old version catches up, and releases them. |
 | `mongo-repositories/` | The queries as they were on MongoDB, for the comparison and the tests. |
 
-Both scripts only read MongoDB, take their settings from the environment, and load no scheduler. `copy.js`
+`copy.js` and `compare.js` only read MongoDB, take their settings from the environment, and load no scheduler. `copy.js`
 loads nothing of the service but the database code; `compare.js` refuses connections to anything but the two databases
 and any write. Neither can send a message or reach a store.
 
@@ -103,25 +104,44 @@ the next attempt; copy again only when the old version has run in between, and t
 
 ## Way back
 
-Only when the new version cannot be fixed. Everything it wrote since is missing in MongoDB.
+Only when the new version cannot be fixed. Everything it wrote since is missing in MongoDB, also the stock and prices the
+feeds and the catalogue brought. The old version runs a missed refresh as soon as it starts, and an import pushes the
+whole store, so without a hold it sends old stock and prices to the shops. Keep this order, and keep it short: a store on
+hold gets no stock.
 
 1. `docker compose stop`, and check that the container is gone or stopped.
-2. Give the MongoDB user the roles from step 3 back.
-3. **Before the old version starts**, delete the installs that were waiting to be claimed:
+2. Give the MongoDB user the roles from step 3 of the go-live back.
+3. Set `EXTERNAL_SCHEDULER=off` and `PRODUCTS_DOWNLOAD_SCHEDULE=off` in `data/.env`. Write the old schedule down.
+4. **Before the old version starts**, put the stores on hold: `kit scripts/mongo-migration/way-back.js hold --dry-run`,
+   read the list, then the same without `--dry-run`. It must exit with 0.
+
+   Every active store becomes `active-hold`, which no version pushes to, and is noted in the collection `way_back`; a
+   store with any other status is left alone. Installs that wait to be claimed are deleted: one may have been claimed
+   since, and the old version would uninstall the app from that store. A merchant who really was in the middle installs
+   again.
+5. Put the old compose file back and start the previous image (`APP_IMAGE=...:<old commit>`). The log must say that both
+   schedulers are disabled.
+6. Import every feed. In the portal only its owner can, so use the webhook, on the server and once per feed
+   (`db.own_sources.find({ status: { $ne: 'paused' } }, { feedId: 1 })` lists them; the key is in `data/.env`):
 
    ```
-   db.shopify_connections.deleteMany({ status: 'pending' })
+   curl -X POST http://127.0.0.1:3001/api/export/webhooks/sync/external \
+     -H "x-api-key: $WEBHOOK_API_KEY" -H 'content-type: application/json' -d '{"feedId":"<feedId>"}'
    ```
 
-   One of them may have been claimed since. The old version still sees it as unfinished and older than an hour, and
-   uninstalls the app from that store within minutes. A merchant who really was in the middle installs again.
-4. Set `EXTERNAL_SCHEDULER=off` in `data/.env`, put the old compose file back and start the previous image
-   (`APP_IMAGE=...:<old commit>`).
-5. Refresh the catalogue in the admin portal ("Catalogue Sync") and wait until it is done, so that no store gets the old
-   stock and prices.
-6. Look for stores in error. A store whose token the new version renewed must reconnect: Shopify no longer accepts the
-   token in MongoDB. Products the new version created in a store are not in the old product map; check the stores that
-   got new ones (`shopify_product_map` in PostgreSQL, rows with a newer `createdAt` than the copy) before they sync.
-7. Remove `EXTERNAL_SCHEDULER=off` and restart, which switches the feeds on again.
+   Then refresh the catalogue in the admin portal ("Catalogue Sync") and wait until it is done; the webhook for the
+   catalogue does not count here. Nothing is sent to a store. Nobody may reconnect a store before step 8: that makes it
+   active at once.
+7. Check: every import and the refresh were successful, and some products in the portal have today's stock and prices.
+   Look up which stores got new products from the new version (`shopify_product_map` in PostgreSQL, rows with a newer
+   `createdAt` than the copy); they are not in the old product map, and the old version finds them by their SKU.
+8. `way-back.js release --dry-run`, then without `--dry-run`. It makes the noted stores active again, each one only when
+   the catalogue and every feed it sells were fetched after the hold, and names what is missing for the others. Repeat it
+   until it exits with 0. A store whose feed is paused or cannot be fetched stays on hold; for that one switch the source
+   off or decide by hand (`db.shopify_connections.updateOne({ shopDomain: '...' }, { $set: { status: 'active' } })` sends
+   it the old stock of that feed).
+9. Set both schedules back and restart. The next refresh and the next imports push to all stores.
+10. Look for stores in error. A store whose token the new version renewed must reconnect: Shopify no longer accepts the
+    token in MongoDB.
 
 A later second move starts at step 4 of the go-live, with a new, empty database.
