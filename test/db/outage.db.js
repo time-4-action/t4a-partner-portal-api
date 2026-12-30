@@ -152,7 +152,7 @@ test('the running service survives the outage', { timeout: 120_000 }, async () =
         const probe = net.createServer().listen(0, '127.0.0.1', () => { const { port: free } = probe.address(); probe.close(() => resolve(free)); });
     });
     const service = spawn(process.execPath, ['--require', path.join(root, 'test/support/network-guard.js'), path.join(root, 'index.js')], {
-        cwd: process.env.DATA_PATH, env: { ...process.env, PORT: String(own) }
+        cwd: process.env.DATA_PATH, env: { ...process.env, PORT: String(own), ALLOW_EMPTY_DATABASE: 'on' }
     });
     let output = '';
     for (const stream of [service.stdout, service.stderr]) stream.on('data', (d) => { output += d; });
