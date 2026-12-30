@@ -15,6 +15,8 @@ const HEAD_START_MS = 5_000;
 
 let client;
 let held = false;
+/** The connection was lost, perhaps between two attempts, where only `onclose` notices. */
+let outage = false;
 
 /** Tries once. A connection of this process that the server has not given up yet is ended first. */
 async function tryLock() {
@@ -44,19 +46,20 @@ async function takeInstanceLock() {
         max: 1, idle_timeout: 0, max_lifetime: null, connect_timeout: 10, backoff: () => 0.1,
         connection: { application_name: NAME }, onnotice: () => {},
         onclose: () => {
+            outage = true;
             if (!held) return;
             held = false;
             takeAgain();
         }
     });
     let waiting = false;
-    let outage = false;
     for (;;) {
         try {
             if (outage) {
+                outage = false;
                 await client`SELECT 1`;
                 await sleep(HEAD_START_MS);
-                outage = false;
+                if (outage) continue;
             }
             if (await tryLock()) return;
             if (!waiting) console.log('[db] another instance of the service is running on this database; waiting until it stops.');

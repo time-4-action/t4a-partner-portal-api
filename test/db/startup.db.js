@@ -83,6 +83,15 @@ test('a running service keeps its place when its connections are cut, and stops 
         await wait(1500);
         assert.equal((await lockHolders()).length, 1);
     }
+    // Also when it is slow to notice. The other one is between two attempts then and only sees a new connection.
+    for (let i = 0; i < 4; i++) {
+        first.kill('SIGSTOP');
+        await sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()`;
+        await wait(2000);
+        first.kill('SIGCONT');
+        await wait(1500);
+        assert.equal((await lockHolders()).length, 1);
+    }
     assert.ok(await first.healthy(1000), first.output);
     assert.equal(await second.healthy(500), false);
     assert.equal(first.exitCode, null);
