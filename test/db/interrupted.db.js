@@ -3,6 +3,8 @@
  * Afterwards the same work runs once more, and the store and the records must look as if nothing had
  * happened: nothing created twice, nothing the merchant deleted back, no store cut off.
  *
+ * Every step gets one of the faults in turn. `INTERRUPT=all` gives every step all of them (15 minutes;
+ * run it after a change to the sync or to src/db), `INTERRUPT=<fault>` gives every step that one.
  * `INTERRUPT_REAL_DB` names a container to stop and pause for real, for the time in `INTERRUPT_MS`.
  */
 require('../support/env');
@@ -297,7 +299,7 @@ function differences(got, want, at = '') {
 
 /** Faults a call waits out, so that the work itself does not even fail. */
 const SHORT = new Set(['cut', 'lost commit', 'stopped', 'paused']);
-const only = process.env.INTERRUPT_ONLY;
+const wanted = process.env.INTERRUPT;
 for (const [title, work] of Object.entries(WORK)) {
     test(title, { timeout: 3_600_000 }, async (t) => {
         const calm = await round(work, 'cut', -1);
@@ -305,14 +307,18 @@ for (const [title, work] of Object.entries(WORK)) {
         const twice = calm.result.created.filter((sku, i, all) => all[i - 1] === sku);
         assert.deepEqual(twice, []);
         t.diagnostic(`${calm.seen.length} steps: ${calm.seen.join(' ')}`);
-        for (const name of Object.keys(FAULTS)) {
-            if (work.not?.includes(name) || (container && !['stopped', 'paused'].includes(name)) || (only && only !== name)) continue;
+        const names = Object.keys(FAULTS).filter((name) => !work.not?.includes(name) && (!container || ['stopped', 'paused'].includes(name)));
+        const applies = (name, what) => {
+            if (/^(POST|GET|DELETE) /.test(what)) return name === 'killed';
+            return name !== 'lost commit' || !/\.(list|find|count)/.test(what);
+        };
+        for (const name of names) {
+            if (wanted && wanted !== 'all' && wanted !== name) continue;
             await t.test(name, async () => {
                 const wrong = [];
                 for (const [at, what] of calm.seen.entries()) {
-                    const ofStore = /^(POST|GET|DELETE) /.test(what);
-                    if (ofStore && name !== 'killed') continue;
-                    if (name === 'lost commit' && /\.(list|find|count)/.test(what)) continue;
+                    const possible = names.filter((n) => applies(n, what));
+                    if (!possible.includes(name) || (!wanted && !/^(POST|GET|DELETE) /.test(what) && possible[at % possible.length] !== name)) continue;
                     const { error, result } = await round(work, name, at);
                     const found = differences(result, calm.result);
                     if (SHORT.has(name) && error) found.unshift(`it failed: ${error.message}`);
