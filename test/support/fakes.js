@@ -115,7 +115,7 @@ class Store {
             case 'ProductReorderMedia': return { productReorderMedia: { mediaUserErrors: [] } };
             case 'ProductDeleteMedia': return { productDeleteMedia: { mediaUserErrors: [] } };
             case 'ProductOptionUpdate': case 'ProductOptionValuesUpdate': return { productOptionUpdate: ok };
-            case 'Publish': this.products.get(v.id).publications.push(...v.input.map((x) => x.publicationId)); return { publishablePublish: ok };
+            case 'Publish': { const p = this.products.get(v.id); p.publications = [...new Set([...p.publications, ...v.input.map((x) => x.publicationId)])]; return { publishablePublish: ok }; }
             case 'Unpublish': return { publishableUnpublish: ok };
             case 'ProductSet': {
                 if (world.lose?.(v.input) === 'request') throw httpError(502);

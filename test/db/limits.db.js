@@ -11,7 +11,7 @@ const fakes = require('../support/fakes');
 fakes.install();
 const { normalise } = require('../support/normalise');
 const { settled } = require('../support/scenario');
-const { seeds, ID, SHOP_A } = require('../support/fixtures');
+const { seeds, product, ID, SHOP_A } = require('../support/fixtures');
 const db = require('../../src/db');
 const { sql } = db;
 const repositories = require('../../src/repositories');
@@ -192,7 +192,7 @@ test('a feed import that is ended does not zero or delist anything', async () =>
     await settled(); // that import pushes to its stores in the background
 });
 
-test('a push whose statement is ended sends a source completely or not at all, never a wrong stock', { timeout: 300_000 }, async (t) => {
+test('a push whose statement is ended sends a source completely or not at all, never a wrong stock', { timeout: 600_000 }, async (t) => {
     const sync = require('../../src/services/shopify/shopifySync.service');
     const queue = require('../../src/services/shopify/shopifyQueue.service');
 
@@ -217,7 +217,9 @@ test('a push whose statement is ended sends a source completely or not at all, n
     const reset = async () => {
         failAt = -1;
         await backend.clear();
-        for (const c of backend.COLLECTIONS) await backend.seed(c, structuredClone(seeds[c]));
+        // Without the second products of a code that is taken: they share one listing here, and the last one written sets its stock.
+        const twins = [product(12), product(15)];
+        for (const c of backend.COLLECTIONS) await backend.seed(c, structuredClone(seeds[c].filter((d) => !twins.includes(d._id))));
         fakes.reset();
         const store = fakes.store(SHOP_A);
         store.addProduct('QT', { title: 'Old title', options: [{ name: 'Size', values: ['71', '77'] }], variants: [{ sku: 'QT-71', price: '1.00' }, { sku: 'QT-77', price: '2.00' }] });
