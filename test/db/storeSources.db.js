@@ -1,10 +1,10 @@
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
-const t = require('./support/app');
+const t = require('../support/app');
 const { store, sent, skus, api, partner, connection, LOCATION } = t;
 
-const sync = require('../src/services/shopify/shopifySync.service');
-const queue = require('../src/services/shopify/shopifyQueue.service');
+const sync = require('../../src/services/shopify/shopifySync.service');
+const queue = require('../../src/services/shopify/shopifyQueue.service');
 
 before(t.start);
 beforeEach(t.reset);
@@ -205,7 +205,7 @@ test('the Sources API works for the store\'s own sources and shows nothing of an
     const id = await store.seed('shopify_connections', connection('ana', SHOP, {
         config: { scopes: [feedScope('feed_ana', { id: 'sc_own' }), feedScope('feed_ben', { id: 'sc_other' })] }
     }));
-    const { rawKey } = await require('../src/services/shopify/connectionApiKey.service').createConnectionApiKey(id, 'Hub');
+    const { rawKey } = await require('../../src/services/shopify/connectionApiKey.service').createConnectionApiKey(id, 'Hub');
     const headers = { authorization: `Bearer ${rawKey}`, 'x-shop-domain': SHOP };
     const own = await api('GET', '/v1/sources/sc_own', { headers });
     assert.equal(own.status, 200);
@@ -222,7 +222,7 @@ test('the Sources API works for the store\'s own sources and shows nothing of an
 const fetchPatch = (path, body, headers) => api('PATCH', path, { body, headers });
 
 test('product facts for the Sources API come from the store\'s own feeds and the catalogue', async () => {
-    const { supplierFacts } = require('../src/services/ai/productAutofill.service');
+    const { supplierFacts } = require('../../src/services/ai/productAutofill.service');
     await seedFeeds();
     const id = await store.seed('shopify_connections', connection('ana', SHOP, { config: { scopes: [feedScope('feed_ana'), feedScope('feed_ben')] } }));
     const [conn] = await store.rows('shopify_connections');

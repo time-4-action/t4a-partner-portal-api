@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { getDb } = require('../db/mongo.service');
+const repositories = require('../../repositories');
 const { getValidAccessToken } = require('./shopifyToken.service');
 const connectionService = require('./shopifyConnection.service');
 const titlePattern = require('./titlePattern');
@@ -39,7 +39,6 @@ const {
  * Runs are serialized per shop ({@link module:shopifyQueue.service}) so two never race.
  */
 
-const PRODUCTS_COLLECTION = 'products';
 const PORTAL_APP_NS = 'gid://t4a-partner-portal';
 
 /** Shopify caps `inventorySetQuantities` at 250 quantities; stay well under for safety. */
@@ -137,6 +136,11 @@ const VARIANT_PRICE_QUERY = `query VariantPrices($ids: [ID!]!) {
 // so a merchant publishing/unpublishing in-store is brought back to the managed selection.
 const PRODUCT_PUBLICATIONS_QUERY = `query ProductPublications($ids: [ID!]!) {
   nodes(ids: $ids) { ... on Product { id resourcePublications(first: 50) { nodes { isPublished publication { id } } } } }
+}`;
+
+// What tells a listing the portal made from one the merchant made with the same SKU.
+const PRODUCT_MARKS_QUERY = `query ProductMarks($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on Product { id title vendor createdAt tags variantsCount { count } variants(first: 100) { nodes { sku } } } }
 }`;
 
 // Phase C addendum — variant option NAME reconcile. Reads the current Option1 of matched
@@ -340,12 +344,11 @@ function sourceTags(scopeId) {
  *   variantCode:string|null, sku:string, barcode:string|null, quantity:number }> }>}
  */
 async function buildScope(config) {
-    const db = getDb();
-    // `active: { $ne: false }` (not `active: true`) so the base set matches the export
+    // "not switched off" (not "active") so the base set matches the export
     // preview / CSV path (product.service.js getAllProducts), which includes products
-    // whose `active` flag was never explicitly set. Using `active: true` silently
+    // whose `active` flag was never explicitly set. Using "active" silently
     // dropped those from the sync while the preview still showed them.
-    const products = await db.collection(PRODUCTS_COLLECTION).find({ active: { $ne: false } }).toArray();
+    const products = await repositories.products.listNotSwitchedOff();
     const filtered = applyFilters(products, config.filters || {}, config.pricelistPriority || []);
     return { products: filtered, items: itemsFromProducts(filtered) };
 }
@@ -1150,11 +1153,12 @@ async function linkVariantImages({ shop, token, op, prod, desired, counts, error
  *     Each variant is then (re)linked to its own image ({@link linkVariantImages}).
  *   - non-authoritative (create_then_handoff): media-less guard — only fill products that have
  *     NO media (the ones we created), never re-touch existing/partner media. Variants are
- *     linked once, at that fill.
+ *     linked once, at that fill. A product in `resumed` (made by the portal, its run was lost) that has
+ *     only our own pictures gets the missing ones and the links.
  *
  * Mutates `counts`/`errors`, marks stale targets.
  */
-async function pushImages({ connection, token, scopedProducts, matchInfoBySku, existingMap, counts, errors, staleSkus, unmatched, authoritative }) {
+async function pushImages({ connection, token, scopedProducts, matchInfoBySku, existingMap, counts, errors, staleSkus, unmatched, authoritative, resumed = new Set() }) {
     const shop = connection.shopDomain;
     const markStale = (parentCode, skus) => {
         for (const sku of skus) {
@@ -1208,8 +1212,9 @@ async function pushImages({ connection, token, scopedProducts, matchInfoBySku, e
             // Which of our images are already on the product (matched by the alt we stamped).
             const presentUrls = new Set(nodes.map((n) => n.alt).filter(Boolean));
 
+            const fillOn = !authoritative && resumed.has(op.parentCode) && nodes.every((n) => desired.has(n.alt));
             let toAdd;
-            if (!authoritative) {
+            if (!authoritative && !fillOn) {
                 // Fill only media-less products (created/handoff); never re-touch existing media.
                 toAdd = nodes.length === 0 ? op.images : [];
             } else {
@@ -1229,7 +1234,7 @@ async function pushImages({ connection, token, scopedProducts, matchInfoBySku, e
 
             // Gallery order + variant-image links: authoritative reconciles every run; handoff
             // only at its one-time fill (so created/filled products still get variant images).
-            if (authoritative || toAdd.length) {
+            if (authoritative || fillOn || toAdd.length) {
                 const settled = await settleMedia({ shop, token, op, firstLoad, addedNow: toAdd.length > 0, desired });
                 // Order is managed in portal_authoritative — a re-added image lands at the END
                 // of the gallery, so restore the catalogue order when it drifted.
@@ -1320,6 +1325,78 @@ async function pushPublications({ connection, token, scopedProducts, matchInfoBy
         }
     });
     if (hashUpdates.length) await productMap.bulkSetHashes(connection._id, hashUpdates);
+}
+
+/** Our clock and Shopify's may differ by this much. */
+const CLOCK_SKEW_MS = 60 * 1000;
+
+/**
+ * Which listings of a lost run are in the store AND the portal's own. A merchant can have made one
+ * with the same SKU or barcode after our attempt failed, and that one is never touched. Ours is:
+ *   - the listing whose id Shopify gave us, or
+ *   - when its answer got lost, one with our source tag, our title and vendor, exactly our SKUs, and
+ *     created after the attempt.
+ * Variants added to a listing that was there before only count when that listing has our source tag.
+ *
+ * @returns {Promise<{ ours:Object[], doubtful:Object[] }>} what is in neither list is not in the store,
+ *   or could not be checked now and stays for the next run
+ */
+async function sortUnfinished({ connection, token, unfinished, matchInfoBySku, errors }) {
+    const ours = [];
+    const doubtful = [];
+    const toCheck = new Map();
+    for (const u of unfinished) {
+        const ids = new Set(u.variants.map((v) => matchInfoBySku.get(v.sku)?.shopifyProductId).filter(Boolean));
+        if (!ids.size) continue;
+        const [id] = ids;
+        if (ids.size > 1 || (u.productId ? u.productId !== id : !u.isNew)) doubtful.push(u);
+        else if (u.productId && u.isNew) ours.push(u);
+        else toCheck.set(u, id);
+    }
+    const tag = connection.scopeId && `${SOURCE_TAG_PREFIX}${connection.scopeId}`;
+    const same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
+    const entries = [...toCheck];
+    for (let i = 0; i < entries.length; i += 5) {
+        const chunk = entries.slice(i, i + 5);
+        try {
+            const data = await graphqlRequest(connection.shopDomain, token, PRODUCT_MARKS_QUERY, { ids: chunk.map(([, id]) => id) });
+            const byId = new Map((data?.nodes || []).filter(Boolean).map((n) => [n.id, n]));
+            for (const [u, id] of chunk) {
+                const live = byId.get(id);
+                if (!live) continue; // deleted just now
+                const skus = new Set(u.variants.map((v) => v.sku));
+                const tagged = !!tag && (live.tags || []).includes(tag);
+                const made = () => same(live.title, u.title) && (!u.vendor || same(live.vendor, u.vendor))
+                    && live.variantsCount?.count === skus.size && live.variants.nodes.every((v) => skus.has(v.sku))
+                    && new Date(live.createdAt).getTime() >= u.attemptedAt - CLOCK_SKEW_MS;
+                (tagged && (u.productId || made()) ? ours : doubtful).push(u);
+            }
+        } catch (e) {
+            errors.push({ error: `Could not check the listings of an interrupted run: ${e.message}` });
+        }
+    }
+    return { ours, doubtful };
+}
+
+/** Publishes the portal's own listings of a lost run that never got to a channel to the chosen ones. */
+async function publishUnfinished({ connection, token, ours, matchInfoBySku, errors }) {
+    const publicationIds = connection.config?.publicationIds || [];
+    if (!publicationIds.length) return;
+    const shop = connection.shopDomain;
+    const productOf = new Map(ours.filter((u) => u.isNew && !u.published).map((u) => [
+        u.parentCode, u.variants.map((v) => matchInfoBySku.get(v.sku)?.shopifyProductId).find(Boolean)
+    ]));
+    if (!productOf.size) return;
+    try {
+        const live = await fetchLivePublications(shop, token, [...productOf.values()]);
+        for (const [parentCode, productId] of productOf) {
+            if (live.get(productId)?.length !== 0) continue;
+            const ue = await publishToPublications(shop, token, productId, publicationIds);
+            if (ue.length) errors.push({ parentCode, error: `publish: ${ue.map((e) => e.message).join('; ')}` });
+        }
+    } catch (e) {
+        errors.push({ error: `publish: ${e.message}` });
+    }
 }
 
 /** Sets available quantity for ONE already-stocked inventory item (single inventorySetQuantities). */
@@ -1738,7 +1815,7 @@ async function pushNewProducts({ connection, token, scopedProducts, unmatched, m
     const creatable = new Set(unmatched.filter((u) => u.reason === 'No SKU / barcode match in store').map((u) => u.sku));
     if (!creatable.size) return [];
 
-    const plans = [];
+    let plans = [];
     for (const product of scopedProducts) {
         const variants = product.child_products || [];
         const isNoVariant = variants.length === 0;
@@ -1760,21 +1837,53 @@ async function pushNewProducts({ connection, token, scopedProducts, unmatched, m
         plans.push({ product, isNoVariant, variantList, toCreate, existingProductId, skuOf, optionValueBySku });
     }
     if (!plans.length) return [];
+    for (const plan of plans) {
+        if (plan.existingProductId) continue;
+        try {
+            plan.input = buildProductSetInput(plan, exportConfig, locationId, priceOpts, nowMs, wantTags, variantOptionName, titlePrefix, review, connection.scopeId || null);
+        } catch (e) {
+            plan.failed = true;
+            errors.push({ parentCode: plan.product.code, error: `create: ${e.message}` });
+        }
+    }
+    plans = plans.filter((plan) => !plan.failed);
+    if (!plans.length) return [];
+
+    // Written down first: if this run is lost before its listings are complete, the next one finishes them.
+    const tracked = wantedFields(priceOpts).wantC;
+    await productMap.saveUnfinished(connection._id, connection.scopeId, plans.map((plan) => ({
+        parentCode: plan.product.code,
+        isNew: !plan.existingProductId,
+        attemptedAt: nowMs,
+        ...(plan.input ? { title: plan.input.title, vendor: plan.input.vendor } : {}),
+        variants: plan.toCreate.map((v) => ({
+            sku: plan.skuOf(v), ...(tracked ? { compareAt: resolveCreatePrices(v, priceOpts, nowMs).compareAtPrice } : {})
+        }))
+    })));
 
     const created = [];
     const createdSkus = new Set();
+    const refused = [];
+    /** Shopify looked at it and said no, so there is nothing to finish. */
+    const refuse = (plan, userErrors) => {
+        refused.push(plan.product.code);
+        throw new Error(userErrors.map((e) => e.message).join('; '));
+    };
+
+    let lost = null; // the database failed: start nothing more, and end the run
+    const record = async (run) => { try { await run(); } catch (e) { lost ??= e; } };
 
     await queue.mapWithConcurrency(plans, async (plan) => {
+        if (lost) return;
+        const parentCode = plan.product.code;
+        let productId;
+        let variantNodes;
         try {
-            let productId;
-            let variantNodes;
-
             if (!plan.existingProductId) {
                 // New product → productSet (links each variant's own image to the variant).
-                const input = buildProductSetInput(plan, exportConfig, locationId, priceOpts, nowMs, wantTags, variantOptionName, titlePrefix, review, connection.scopeId || null);
-                const data = await graphqlRequest(shop, token, PRODUCT_SET_MUTATION, { input, synchronous: true });
+                const data = await graphqlRequest(shop, token, PRODUCT_SET_MUTATION, { input: plan.input, synchronous: true });
                 const ue = data?.productSet?.userErrors || [];
-                if (ue.length) throw new Error(ue.map((e) => e.message).join('; '));
+                if (ue.length) refuse(plan, ue);
                 productId = data.productSet.product.id;
                 variantNodes = data.productSet.product.variants.nodes;
             } else {
@@ -1783,31 +1892,50 @@ async function pushNewProducts({ connection, token, scopedProducts, unmatched, m
                     buildCreateVariantInput(plan, v, locationId, priceOpts, nowMs, variantOptionName));
                 const vData = await graphqlRequest(shop, token, VARIANTS_BULK_CREATE_MUTATION, { productId: plan.existingProductId, variants: variantInputs, strategy: 'DEFAULT' });
                 const vue = vData?.productVariantsBulkCreate?.userErrors || [];
-                if (vue.length) throw new Error(vue.map((e) => e.message).join('; '));
+                if (vue.length) refuse(plan, vue);
                 productId = plan.existingProductId;
                 variantNodes = vData.productVariantsBulkCreate.productVariants;
             }
-
-            const rows = createdRowsFromNodes(plan, productId, variantNodes, priceOpts, nowMs);
-            for (const r of rows) { created.push(r); createdSkus.add(r.sku); }
-            if (rows.length) {
-                counts.createdVariants += rows.length;
-                if (!plan.existingProductId) {
-                    counts.createdProducts += 1;
-                    if (review) counts.createdForReview = (counts.createdForReview || 0) + 1;
-                }
-            }
-
-            // Publish the freshly-created product to the chosen sales channels (Online Store,
-            // POS, …) so it's actually visible. Only for products we created here.
-            if (!plan.existingProductId && publicationIds.length) {
-                const pue = await publishToPublications(shop, token, productId, publicationIds);
-                if (pue.length) errors.push({ parentCode: plan.product.code, error: `publish: ${pue.map((e) => e.message).join('; ')}` });
-            }
         } catch (e) {
-            errors.push({ parentCode: plan.product.code, error: `create: ${e.message}` });
+            errors.push({ parentCode, error: `create: ${e.message}` });
+            return;
+        }
+
+        const rows = createdRowsFromNodes(plan, productId, variantNodes, priceOpts, nowMs);
+        for (const r of rows) { created.push(r); createdSkus.add(r.sku); }
+        if (rows.length) {
+            counts.createdVariants += rows.length;
+            if (!plan.existingProductId) {
+                counts.createdProducts += 1;
+                if (review) counts.createdForReview = (counts.createdForReview || 0) + 1;
+            }
+        }
+        // Remembered at once, one listing at a time: the id is the proof that this listing is ours, and
+        // the rows let the next run see when the merchant has deleted it.
+        await record(async () => {
+            if (rows.length) await productMap.bulkUpsertMatches(connection._id, shop, rows);
+            await productMap.updateUnfinished(connection._id, connection.scopeId, parentCode, { productId });
+        });
+        if (lost) return;
+
+        // Publish the freshly-created product to the chosen sales channels (Online Store,
+        // POS, …) so it's actually visible. Only for products we created here.
+        if (!plan.existingProductId && publicationIds.length) {
+            try {
+                const pue = await publishToPublications(shop, token, productId, publicationIds);
+                if (pue.length) errors.push({ parentCode, error: `publish: ${pue.map((e) => e.message).join('; ')}` });
+            } catch (e) {
+                errors.push({ parentCode, error: `create: ${e.message}` });
+                return;
+            }
+            // From here on the channels are the merchant's: a listing he takes off stays off.
+            await record(() => productMap.updateUnfinished(connection._id, connection.scopeId, parentCode, { published: true }));
         }
     });
+    if (lost) throw lost;
+
+    // Otherwise a listing the merchant makes later would be taken for ours.
+    if (refused.length) await productMap.clearUnfinished(connection._id, connection.scopeId, refused);
 
     // Created SKUs are no longer "needs attention".
     if (createdSkus.size) {
@@ -1878,8 +2006,12 @@ function resolveScopeConfig(connection, scope) {
  * accumulating counts/errors/unmatched/staleSkus) is passed in and mutated, so several scopes in
  * one run share one map read, one job, and one set of counts. SKUs are disjoint across scopes
  * (Patrik SKUs vs feed SKUs), so each scope only touches its own rows.
+ *
+ * `unfinished` are listings an earlier run of this scope was creating when it was lost. The store may
+ * have them although nothing is known about it here; what is still missing of those that are provably
+ * the portal's own ({@link sortUnfinished}) is done now.
  */
-async function runScopeTarget({ connection, token, job, scopedProducts, items, locationId, exportConfig, existingMap, counts, errors, unmatched, staleSkus, allLocationIds = [], locationCount = 0 }) {
+async function runScopeTarget({ connection, token, job, scopedProducts, items, locationId, exportConfig, existingMap, counts, errors, unmatched, staleSkus, allLocationIds = [], locationCount = 0, unfinished = [] }) {
         const unmapped = items.filter((it) => !existingMap.has(it.sku));
 
         const newMatches = [];
@@ -1952,6 +2084,33 @@ async function runScopeTarget({ connection, token, job, scopedProducts, items, l
         // Parent codes created in THIS run — in create_then_handoff, images are pushed only for
         // these (creation-time), never for products that already existed.
         const createdParentCodes = new Set();
+        const inStore = (u) => u.variants.some((v) => matchInfoBySku.has(v.sku));
+        // In stock_only the listing is the merchant's, whoever made it.
+        const { ours, doubtful } = connection.config?.ownership === 'stock_only'
+            ? { ours: [], doubtful: unfinished.filter(inStore) }
+            : await sortUnfinished({ connection, token, unfinished, matchInfoBySku, errors });
+        for (const u of ours) createdParentCodes.add(u.parentCode);
+        // A listing the portal made has the compare-at it was made with, not a merchant's sale.
+        const matchBySku = new Map(newMatches.map((m) => [m.sku, m]));
+        const made = ours.flatMap((u) => u.variants)
+            .map((v) => ({ ...(existingMap.get(v.sku) ?? matchBySku.get(v.sku)), before: existingMap.get(v.sku)?.lastCompareAt, lastCompareAt: v.compareAt }))
+            .filter((row) => row.sku && row.before === undefined && row.lastCompareAt !== undefined);
+        if (made.length) {
+            await productMap.bulkSetHashes(connection._id, made);
+            for (const { before, ...row } of made) existingMap.set(row.sku, row);
+        }
+        // portal_authoritative manages every matched listing anyway, below.
+        if (connection.config?.ownership !== 'portal_authoritative') {
+            await publishUnfinished({ connection, token, ours, matchInfoBySku, errors });
+            for (const { parentCode } of doubtful) {
+                errors.push({
+                    parentCode,
+                    error: 'An earlier run was interrupted while it created this listing. '
+                        + (connection.config?.ownership === 'stock_only' ? 'The source now only syncs stock, so the listing was left as it is.' : 'The listing in the store may be your own, so it was left as it is.')
+                        + ' Check its pictures and sales channels.'
+                });
+            }
+        }
         // Variants created this run — not in `pushable` (they were unmapped when it was built),
         // but they still need spreading across the store's locations.
         const createdItems = [];
@@ -1969,7 +2128,6 @@ async function runScopeTarget({ connection, token, job, scopedProducts, items, l
                 connection, token, scopedProducts, unmatched, matchInfoBySku, exportConfig, locationId, counts, errors
             });
             if (createdRows.length) {
-                await productMap.bulkUpsertMatches(connection._id, connection.shopDomain, createdRows);
                 // Inventory (at this location), price + content were all set at creation → mark
                 // synced and record the stock location so future runs use the fast batched set.
                 await productMap.bulkSetState(connection._id, createdRows.map((r) => ({ sku: r.sku, state: 'synced', error: null, stockLocationId: locationId })));
@@ -2100,11 +2258,14 @@ async function runScopeTarget({ connection, token, job, scopedProducts, items, l
                 await pushImages({
                     connection, token, scopedProducts: imageProducts, matchInfoBySku, existingMap, counts, errors, staleSkus, unmatched,
                     // portal_authoritative re-adds images deleted in Shopify; handoff only fills new products.
-                    authoritative: connection.config.ownership === 'portal_authoritative'
+                    authoritative: connection.config.ownership === 'portal_authoritative',
+                    resumed: new Set(ours.map((u) => u.parentCode))
                 });
             }
         }
 
+        const over = [...createdParentCodes, ...doubtful.map((u) => u.parentCode)];
+        if (over.length) await productMap.clearUnfinished(connection._id, connection.scopeId, over);
 }
 
 /**
@@ -2130,6 +2291,17 @@ async function executeRun(connection, job, token) {
     // SKUs whose Shopify target was deleted — their map rows are dropped at the end of the run
     // so the next sync re-matches them instead of pushing to a dead id.
     const staleSkus = new Set();
+    // The outcome on the run and on the store. Kept trying for minutes, so a database that is away at
+    // the end does not leave a finished run "running". An error here is not the run's.
+    let recorded = false;
+    const finish = async (status, lastSyncStatus, error) => {
+        if (recorded) return;
+        recorded = true;
+        await repositories.database.keepTrying(async () => {
+            await syncJobs.finishRun(job._id, { status, counts, unmatched, errors, scopes, error });
+            await connectionService.updateLastSync(connection._id, { lastSyncStatus });
+        });
+    };
 
     try {
         const scopeList = getScopeList(connection, { scopeIds: job.scopeIds || null });
@@ -2194,6 +2366,9 @@ async function executeRun(connection, job, token) {
                 }
                 targets.push({ ...sc, aiExportId, exportConfig, scopedProducts: built.products, items: built.items });
             } catch (e) {
+                // Without this source its products would look like nobody's, and a listing the merchant
+                // deleted would be forgotten and created again. Send nothing; the next run has it all.
+                if (repositories.database.isDatabaseFailure(e)) throw e;
                 errors.push({ error: `Could not build ${scopeLabel(sc)}: ${e.message}` });
             }
         }
@@ -2215,22 +2390,14 @@ async function executeRun(connection, job, token) {
             });
         }
 
-        if (!targets.length) {
-            // Every scope was misconfigured — finish as failed with the per-scope errors.
-            await syncJobs.finishRun(job._id, { status: 'failed', counts, unmatched, errors, scopes, error: errors[0]?.error });
-            await connectionService.updateLastSync(connection._id, { lastSyncStatus: 'failed' });
-            return;
-        }
-        if (counts.inScope === 0) {
-            const status = errors.length ? 'partial' : 'done';
-            await syncJobs.finishRun(job._id, { status, counts, unmatched, errors, scopes });
-            await connectionService.updateLastSync(connection._id, { lastSyncStatus: errors.length ? 'failed' : 'done' });
-            return;
-        }
+        // Every scope was misconfigured — finish as failed with the per-scope errors.
+        if (!targets.length) return await finish('failed', 'failed', errors[0]?.error);
+        if (counts.inScope === 0) return await finish(errors.length ? 'partial' : 'done', errors.length ? 'failed' : 'done');
 
         // Authoritative map: only look up SKUs we haven't mapped before (design §7). Read ONCE and
         // shared across scopes (their SKUs are disjoint, so each scope only touches its own rows).
         const existingMap = await productMap.getMapBySku(connection._id);
+        const unfinished = await productMap.getUnfinished(connection._id);
 
         // Per-SKU ownership across all scopes — used by the pre-flight to decide how to treat a
         // product the merchant deleted in Shopify (handoff sources protect the deletion; the rest
@@ -2267,32 +2434,35 @@ async function executeRun(connection, job, token) {
             .filter((r) => r.state !== 'deleted_in_store')
             .map((r) => r.shopifyProductId).filter(Boolean))];
         if (mappedProductIds.length) {
+            let existing = null;
             try {
-                const existing = await findExistingIds(connection.shopDomain, token, mappedProductIds);
-                const deletedDrop = [];
-                const deletedHandoff = [];
-                for (const [sku, row] of existingMap) {
-                    if (row.state === 'deleted_in_store') continue;
-                    if (row.shopifyProductId && !existing.has(row.shopifyProductId)) {
-                        if (ownershipBySku.get(sku) === 'create_then_handoff') deletedHandoff.push(sku);
-                        else deletedDrop.push(sku);
-                    }
-                }
-                if (deletedDrop.length) {
-                    await productMap.deleteBySkus(connection._id, deletedDrop);
-                    for (const sku of deletedDrop) existingMap.delete(sku);
-                    console.log(`[shopify] pre-flight dropped ${deletedDrop.length} mapping(s) for deleted products (${connection.shopDomain})`);
-                }
-                if (deletedHandoff.length) {
-                    await productMap.markDeletedInStore(connection._id, deletedHandoff);
-                    // Keep the rows in the in-memory map but flip their state so the push/match
-                    // phases skip them (they stay "mapped" → never re-created this run).
-                    for (const sku of deletedHandoff) existingMap.get(sku).state = 'deleted_in_store';
-                    console.log(`[shopify] ${deletedHandoff.length} handoff product(s) removed in store — kept as warnings, not recreated (${connection.shopDomain})`);
-                }
+                existing = await findExistingIds(connection.shopDomain, token, mappedProductIds);
             } catch (err) {
                 // Non-fatal — fall back to reactive stale handling at push time.
                 console.error('[shopify] pre-flight existence check failed:', err.message);
+            }
+            const deletedDrop = [];
+            const deletedHandoff = [];
+            for (const [sku, row] of existing ? existingMap : []) {
+                if (row.state === 'deleted_in_store') continue;
+                if (row.shopifyProductId && !existing.has(row.shopifyProductId)) {
+                    if (ownershipBySku.get(sku) === 'create_then_handoff') deletedHandoff.push(sku);
+                    else deletedDrop.push(sku);
+                }
+            }
+            // What the merchant deleted must be recorded before anything is sent, so an error here
+            // ends the run: going on would lose the deletion and create the listing again.
+            if (deletedDrop.length) {
+                await productMap.deleteBySkus(connection._id, deletedDrop);
+                for (const sku of deletedDrop) existingMap.delete(sku);
+                console.log(`[shopify] pre-flight dropped ${deletedDrop.length} mapping(s) for deleted products (${connection.shopDomain})`);
+            }
+            if (deletedHandoff.length) {
+                await productMap.markDeletedInStore(connection._id, deletedHandoff);
+                // Keep the rows in the in-memory map but flip their state so the push/match
+                // phases skip them (they stay "mapped" → never re-created this run).
+                for (const sku of deletedHandoff) existingMap.get(sku).state = 'deleted_in_store';
+                console.log(`[shopify] ${deletedHandoff.length} handoff product(s) removed in store — kept as warnings, not recreated (${connection.shopDomain})`);
             }
         }
 
@@ -2333,7 +2503,8 @@ async function executeRun(connection, job, token) {
             await runScopeTarget({
                 connection: scopeConn, token, job,
                 scopedProducts: t.scopedProducts, items: t.items, locationId: t.locationId, exportConfig: tagExportConfig,
-                existingMap, counts, errors, unmatched, staleSkus, allLocationIds, locationCount
+                existingMap, counts, errors, unmatched, staleSkus, allLocationIds, locationCount,
+                unfinished: unfinished.filter((u) => u.scopeId === scopeConn.scopeId)
             });
         }
 
@@ -2341,22 +2512,10 @@ async function executeRun(connection, job, token) {
         if (staleSkus.size) await productMap.deleteBySkus(connection._id, [...staleSkus]);
 
         counts.unmatched = unmatched.length;
-        const status = counts.failed || counts.unmatched ? 'partial' : 'done';
-        await syncJobs.finishRun(job._id, { status, counts, unmatched, errors, scopes });
-        await connectionService.updateLastSync(connection._id, {
-            lastSyncStatus: counts.failed ? 'failed' : 'done'
-        });
+        await finish(counts.failed || counts.unmatched ? 'partial' : 'done', counts.failed ? 'failed' : 'done');
     } catch (err) {
         console.error(`[shopify] sync run ${job._id} failed:`, err.code || '', err.message);
-        await syncJobs.finishRun(job._id, {
-            status: 'failed',
-            counts,
-            unmatched,
-            errors,
-            scopes,
-            error: err.message
-        });
-        await connectionService.updateLastSync(connection._id, { lastSyncStatus: 'failed' });
+        await finish('failed', 'failed', err.message);
     }
 }
 
@@ -2368,7 +2527,7 @@ async function executeRun(connection, job, token) {
  * Rejects fast (typed errors) when the connection isn't syncable or a run is already in
  * flight for the shop, so a double-click can't launch two overlapping runs.
  *
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @param {{ trigger?: string }} [opts]
  * @returns {Promise<Object>} the started job
  */

@@ -1,3 +1,4 @@
+const { database } = require('../../repositories');
 const connectionService = require('./shopifyConnection.service');
 const shopifyApi = require('./shopifyApi.service');
 const { decryptToken } = require('./crypto.service');
@@ -21,6 +22,33 @@ const REFRESH_SKEW_MS = 2 * 60 * 1000;
 
 /** In-flight refresh per connection id, so concurrent callers share one refresh. */
 const inflight = new Map();
+
+/**
+ * Renewed tokens the database does not have yet, by connection id. Shopify retired the stored pair when it
+ * gave out this one, so losing it means the merchant has to reconnect the store. Until it is stored,
+ * the service works with the one kept here.
+ */
+const unsaved = new Map();
+
+/** Stores a renewed token; while the database is away it goes on in the background. */
+async function save(id, renewed) {
+    if (renewed.saving) return;
+    renewed.saving = true;
+    unsaved.set(id, renewed);
+    const store = async () => {
+        await connectionService.updateTokens(id, renewed.replaces, renewed.fields);
+        if (unsaved.get(id) === renewed) unsaved.delete(id);
+    };
+    const over = () => { renewed.saving = false; };
+    try {
+        await store();
+        over();
+    } catch (error) {
+        console.error(`[shopify] the renewed token of connection ${id} is not stored yet:`, error.message);
+        if (!database.isDatabaseFailure(error)) { over(); throw error; }
+        database.keepTrying(store).catch((e) => console.error(`[shopify] the renewed token of connection ${id} is still not stored:`, e.message)).finally(over);
+    }
+}
 
 function reauth(message) {
     return Object.assign(new Error(message), { code: 'REAUTH_REQUIRED' });
@@ -55,6 +83,14 @@ async function resolveToken(connectionId) {
         return decryptToken(conn.accessTokenEnc);
     }
 
+    // A pair renewed earlier but not stored yet counts, unless the store was connected again since.
+    const id = String(conn._id);
+    const earlier = unsaved.get(id);
+    if (earlier?.replaces.includes(conn.refreshTokenEnc)) {
+        Object.assign(conn, earlier.fields);
+        await save(id, earlier);
+    }
+
     const expiresAt = conn.tokenExpiresAt ? new Date(conn.tokenExpiresAt).getTime() : null;
 
     // Legacy non-expiring token (pre-expiring-offline migration) — unrenewable and now
@@ -80,11 +116,14 @@ async function resolveToken(connectionId) {
         const detail = err.response?.status ? ` (${err.response.status})` : '';
         throw reauth(`Could not refresh Shopify access${detail}. Reconnect your store to continue.`);
     }
-    await connectionService.updateTokens(conn._id, {
-        accessToken: resp.access_token,
-        refreshToken: resp.refresh_token,
-        expiresIn: resp.expires_in,
-        refreshTokenExpiresIn: resp.refresh_token_expires_in
+    await save(id, {
+        replaces: [...(earlier?.replaces ?? []), conn.refreshTokenEnc],
+        fields: connectionService.tokenFields({
+            accessToken: resp.access_token,
+            refreshToken: resp.refresh_token,
+            expiresIn: resp.expires_in,
+            refreshTokenExpiresIn: resp.refresh_token_expires_in
+        })
     });
     return resp.access_token;
 }
@@ -93,7 +132,7 @@ async function resolveToken(connectionId) {
  * Returns a currently-valid Admin API access token for a connection, refreshing it first if
  * it's within the skew window. Concurrent calls for the same connection share one refresh.
  *
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @returns {Promise<string>} a fresh access token
  * @throws {Error} code `REAUTH_REQUIRED` (reconnect needed), `NOT_ACTIVE`, or `NOT_FOUND`
  */

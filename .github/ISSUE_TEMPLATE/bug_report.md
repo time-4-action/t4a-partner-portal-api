@@ -28,7 +28,7 @@ Include the error response body, status code, or unexpected output.
 **Environment**
  - Node.js version: [e.g., 22.x]
  - Deployment: [e.g., Docker, local]
- - MongoDB version: [e.g., 7.0]
+ - PostgreSQL version: [e.g., 18]
 
 **Logs**
 If applicable, include relevant server logs.

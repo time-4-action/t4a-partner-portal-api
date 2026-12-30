@@ -3,7 +3,7 @@ const app = express();
 const path = require('path');
 
 // Liveness probe for the CI deploy and the public verify step. Registered before the request
-// logger and analytics so probes are not recorded, and free of MongoDB/PNV/Metakocka (unlike
+// logger and analytics so probes are not recorded, and free of the database/PNV/Metakocka (unlike
 // /api/export/health) so an outage of a dependency never makes a deploy roll back.
 app.get('/api/export/healthz', (_req, res) => {
     res.set('Cache-Control', 'no-store').type('text/plain').send('ok');

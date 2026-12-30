@@ -25,7 +25,7 @@ Triggers a full product sync from PNV (Partner.net Vision). The entire pipeline 
 1. Authenticates with PNV and triggers a CSV export
 2. Downloads the resulting CSV file
 3. Parses and enriches each product with stock (Metakocka) and pricelist (Metakocka)
-4. Upserts all products into MongoDB (`products` collection)
+4. Upserts all products into the database (`products` table)
 5. Products no longer in the CSV are soft-deleted (`active: false`)
 
 ### Request

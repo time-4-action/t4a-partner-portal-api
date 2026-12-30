@@ -3,15 +3,15 @@
  * connected stores with a source their owner may not use (their sync would fail), and shops that are
  * connected to more than one account.
  *
- *   MONGO_URI=... MONGO_DB_NAME=... ANTHROPIC_API_KEY=unused node scripts/check-store-sources.js
+ *   DATABASE_URL=... ANTHROPIC_API_KEY=unused node scripts/check-store-sources.js
  */
-const { connectToDb, getDb } = require('../src/services/db/mongo.service');
+const { sql, close } = require('../src/db');
+const { shopify_connections } = require('../src/db/tables');
 const { getScopeList } = require('../src/services/shopify/shopifySync.service');
 const { assertSourcesAllowed } = require('../src/services/sourceAccess.service');
 
 (async () => {
-    await connectToDb();
-    const stores = await getDb().collection('shopify_connections').find({ ownerSub: { $ne: null }, status: { $in: ['active', 'error'] } }).toArray();
+    const stores = await shopify_connections.find(sql`owner_sub IS NOT NULL AND status IN ('active', 'error')`);
     let refused = 0;
     for (const store of stores) {
         try {
@@ -24,11 +24,11 @@ const { assertSourcesAllowed } = require('../src/services/sourceAccess.service')
     }
     const active = stores.filter((s) => s.status === 'active').map((s) => s.shopDomain);
     const twice = [...new Set(active.filter((shop, i) => active.indexOf(shop) !== i))];
-    const unowned = await getDb().collection('export_configs').countDocuments({ isActive: true, 'owner.sub': null });
+    const [{ unowned }] = await sql`SELECT count(*)::int AS unowned FROM export_configs WHERE is_active AND owner_sub IS NULL`;
     console.log(`${stores.length} connected stores, ${refused} with a refused source`);
     console.log(`${twice.length} shops active under more than one account`);
     console.log(`${unowned} active exports without an owner (only staff can change these)`);
-    process.exit(0);
+    await close();
 })().catch((error) => {
     console.error(error);
     process.exit(1);

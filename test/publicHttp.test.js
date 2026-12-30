@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const dns = require('node:dns');
 const http = require('node:http');
 
-require('./support/store');
+require('./support/env');
+require('./support/network-guard');
 const { isPublicAddress, publicLookup, publicRequest, sameHost } = require('../src/utils/publicHttp');
 const { fetchFeed } = require('../src/services/external/externalImport.service');
 const { fireCallback } = require('../src/services/callbackWebhook.service');

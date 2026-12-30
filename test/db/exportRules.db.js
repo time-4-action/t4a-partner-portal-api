@@ -1,10 +1,10 @@
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { ObjectId } = require('mongodb');
-const t = require('./support/app');
+const { newId } = require('../../src/utils/ids');
+const t = require('../support/app');
 const { store, api, partner, staff, connection } = t;
 
-const { createApiKey } = require('../src/services/apiKey.service');
+const { createApiKey } = require('../../src/services/apiKey.service');
 
 before(t.start);
 beforeEach(t.reset);
@@ -126,7 +126,7 @@ test('stores are answered without a secret, to their owner and in the admin API'
 
 // ─── Category sets ──────────────────────────────────────────────────────────
 
-const SET = new ObjectId().toString();
+const SET = newId();
 const mark = (extra = {}) => ({ exportId: SET, categoryId: 'c1', categoryName: 'Sails', ...extra });
 
 async function seedSet() {

@@ -15,8 +15,11 @@ in the same change. Deployment, env-file loading and the Docker run are in `depl
 | `PORT` | No | `3000` | The server listens on 3000. |
 | `DATA_PATH` | No | `cwd()` | `.env` and the PNV download are read from the working directory. Docker uses `/data`. |
 | `APP_NAME` | No | `Automation API` | Only labels `/api/export/health` and the analytics events. |
-| `MONGO_URI` | Yes, at startup | none | The service cannot connect to MongoDB and exits. |
-| `MONGO_DB_NAME` | Yes, at startup | none | Same. |
+| `DATABASE_URL` | Yes, at startup | none | The service cannot connect to PostgreSQL and exits. |
+| `ALLOW_EMPTY_DATABASE` | No | off | `on` lets the service start on a new, empty database, for local development. Without it the service only starts on a database that `scripts/mongo-migration/copy.js` has filled. Never set it on a server. |
+| `MONGO_URI` | No | none | Only for the one-time copy. While it is set, `ALLOW_EMPTY_DATABASE` has no effect. |
+| `DATABASE_WAIT_MS` | No | `30000` | How long a call waits for a database that is away before it fails. Renewed Shopify tokens and the outcome of a push are tried 20 times as long. |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | No | `30000` | Ends a single database statement after this many milliseconds; `0` means no limit. Migrations and the record of a Shopify push are exempt. |
 | `ANTHROPIC_API_KEY` | Yes, at startup | none | The AI service refuses to load (categorization and the Sources API `/ai/*` routes). |
 | `WEBHOOK_API_KEY` | Yes | none | `/api/export/webhooks/*` cannot be authenticated. |
 | `PARTNER_ADMIN_TOKEN` | Yes for t4a-admin | none | `/api/admin/*` refuses every call. |
@@ -29,7 +32,7 @@ in the same change. Deployment, env-file loading and the Docker run are in `depl
 | Variable | Required | Default | What breaks without it |
 |---|---|---|---|
 | `PRODUCTS_DOWNLOAD_SCHEDULE` | No | unset (off) | Without a 5-field cron the PNV refresh (sync, categorization, Shopify push) never runs by itself. Only the webhook triggers work. |
-| `EXTERNAL_SCHEDULER` | No | on | `off` stops the Own Source feed ticker. Set it on all but one instance when scaling out. |
+| `EXTERNAL_SCHEDULER` | No | on | `off` stops the Own Source feed ticker. The service runs as one instance per database; a second one waits. |
 
 ## PNV and Metakocka
 

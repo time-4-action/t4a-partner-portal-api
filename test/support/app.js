@@ -1,20 +1,10 @@
 /**
- * The real API on a local port, with everything outside it faked: the database (`store.js`), the
- * login (the bearer is a base64 JSON payload), and Shopify. A connection to anything but this
- * machine is refused, so a missing fake fails the test instead of reaching somebody.
+ * The real API on a local port with a database of its own (`store.js`) and a fake login (the bearer
+ * is a base64 JSON payload) and Shopify. `network-guard.js` refuses everything else, so a missing
+ * fake fails the test instead of reaching somebody.
  *
  * Require this file before anything from `src/`.
  */
-const net = require('node:net');
-const connect = net.Socket.prototype.connect;
-net.Socket.prototype.connect = function guarded(...args) {
-    const first = Array.isArray(args[0]) ? args[0][0] : args[0];
-    const host = typeof first === 'object' ? first.host || 'localhost' : args[1];
-    if (first?.lookup || /^(localhost|127\.0\.0\.1|::1)$/.test(host)) return connect.apply(this, args);
-    process.nextTick(() => this.destroy(new Error(`Blocked by the tests: ${host}`)));
-    return this;
-};
-
 const store = require('./store');
 const axios = require('axios');
 const { createHmac } = require('node:crypto');
@@ -77,6 +67,8 @@ axios.post = async (url, body) => {
     if (path?.endsWith('graphql.json')) return { status: 200, headers: {}, data: { data: graphql(shop, body) } };
     throw new Error(`Unexpected POST ${url}`);
 };
+axios.request = async ({ url }) => { throw new Error(`Unexpected request ${url}`); };
+axios.get = (url) => axios.request({ url });
 axios.delete = async (url) => {
     const shop = new URL(url).hostname;
     sent.push({ shop, op: 'uninstall' });

@@ -31,25 +31,51 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    # The database tests run on a real PostgreSQL, and a second time on the MongoDB code the service
+    # used before. MongoDB and that second run go when scripts/mongo-migration is deleted.
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s
+          --health-timeout 5s --health-retries 30
+      mongo:
+        image: mongo:4.4
+        ports: ["127.0.0.1:27017:27017"]
+    env:
+      TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
+      TEST_MONGO_URL: mongodb://127.0.0.1:27017
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: 26 # as in the Dockerfile
           cache: npm
 
       - run: npm ci --no-audit --no-fund
       # The syntax check covers every file, including ones no test loads, so a
       # pull request that does not parse fails here instead of crash-looping
-      # the deploy. The unit tests (node:test, test/) are offline: no MongoDB,
-      # MetaKocka, PNV, Shopify or Anthropic.
+      # the deploy. The tests (node:test, test/) are offline apart from the
+      # databases above: MetaKocka, PNV, Shopify and Anthropic are fakes.
       - name: Syntax check
-        run: find index.js src -name '*.js' -exec node --check {} +
+        run: find index.js src scripts -name '*.js' -exec node --check {} +
 
       - name: Unit tests
         run: npm test
+
+      # A fixed seed: a random one could stop a deploy over something the change did not cause.
+      - name: Database tests
+        run: npm run test:db
+        env:
+          PARITY_SEED: 1
+
+      - name: Same tests on MongoDB
+        run: npm run test:db:mongo
 
   deploy:
     needs: check
@@ -117,7 +143,7 @@ jobs:
             fi
             echo "running: ${PREV:-nothing}  deploying: $NEW"
 
-            # Startup connects to MongoDB and runs index migrations before it
+            # Startup connects to the database and runs migrations before it
             # listens, so this allows two minutes. The host port comes from the
             # compose file, so it is never hard-coded here.
             healthy() {

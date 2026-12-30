@@ -1,13 +1,12 @@
 const axios = require('axios');
-const { getDb } = require('./db/mongo.service');
+const { database } = require('../repositories');
 const { baseApiUrl, secretKey, companyId, warehouse } = require('../config/metakocka/metakocka');
 
 const HEALTH_TIMEOUT_MS = 5000;
 
 const checkDatabase = async () => {
     try {
-        const db = getDb();
-        await db.admin().ping();
+        await database.ping();
         return 'ok';
     } catch (error) {
         console.error('Database health check failed:', error.message);

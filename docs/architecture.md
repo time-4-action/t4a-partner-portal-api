@@ -32,10 +32,10 @@ The Export API is a Node.js/Express application that acts as a data hub between 
 │          │                │                                          │
 │          ▼                ▼                                          │
 │   ┌──────────────────────────────────────┐                          │
-│   │            MongoDB                    │                          │
+│   │            PostgreSQL                 │                          │
 │   │                                      │                          │
 │   │  products   exports   export_configs │                          │
-│   │  categories analytics                │                          │
+│   │  categories ...                      │                          │
 │   └──────────────────────────────────────┘                          │
 │                         │                                            │
 └─────────────────────────┼────────────────────────────────────────────┘
@@ -80,11 +80,10 @@ index.js
   ├── 1. Load .env from DATA_PATH (or cwd)
   │      └── In dev: overlay .env.development (override: true)
   │
-  ├── 2. Connect to MongoDB
-  │      └── connectToDb() in src/services/db/mongo.service.js
+  ├── 2. Connect to PostgreSQL and run pending migrations
+  │      └── migrate() in src/db/index.js (safe when two processes start at once)
   │
-  ├── 3. Run migrations
-  │      └── ensureIndexesAndMigrate() -- sets up indexes, migrates legacy configs
+  ├── 3. Close runs the previous process left running
   │
   ├── 4. Start Express server on PORT (default: 3000)
   │
@@ -140,7 +139,7 @@ PNV Admin Panel
             │
             ▼
 ┌─────────────────────────┐
-│  MongoDB Upsert         │  products collection
+│  Upsert by code         │  products table
 │  + Soft-delete removed  │  active: false for missing products
 └─────────────────────────┘
 ```
@@ -148,7 +147,7 @@ PNV Admin Panel
 ### AI Categorization
 
 ```
-Uncategorized Products (from MongoDB)
+Uncategorized Products (from the database)
      │
      │  Batched in groups of 30
      ▼
@@ -164,7 +163,7 @@ Uncategorized Products (from MongoDB)
             │
             ▼
 ┌─────────────────────────┐
-│  MongoDB Update         │  products.ai_categories[] array
+│  Database update        │  products.ai_categories[] array
 │                         │  Keyed by exportId
 └─────────────────────────┘
 ```
@@ -199,15 +198,21 @@ Export Config (from export_configs collection)
 
 ---
 
-## MongoDB Collections
+## Database
 
-| Collection | Purpose | Key fields |
+Queries live in `src/repositories/`, one module per subject; the pool, migrations and shared table operations in
+`src/db/`. Each table holds the whole document in `doc` (jsonb) plus columns generated from it for what is filtered,
+sorted or unique (see `src/db/migrations.js` for all of them).
+
+| Table | Purpose | Key fields |
 |------------|---------|------------|
 | `products` | Synced product data with enrichments | `code`, `active`, `child_products[]`, `ai_categories[]`, `stock_amount`, `pricelist[]` |
 | `exports` | Export definitions (groups of categories) | `name`, `aiCategorizationEnabled`, `roles[]`, `users[]` |
 | `export_configs` | Saved export configurations | `name`, `preset`, `selectedFields[]`, `filters`, `pricelistPriority[]`, `isActive` |
 | `categories` | Product categories per export | `exportId`, `name` |
-| `analytics` | Function performance logs | `actionName`, `durationMs`, `timestamp` |
+| `shopify_connections`, `shopify_product_map`, `shopify_sync_jobs` | Connected stores, what was pushed to them, and the runs | `ownerSub`, `shopDomain`, `connectionId`, `sku` |
+| `own_sources`, `external_products`, `external_import_runs` | Partners' own feeds, their products and imports | `feedId`, `externalId` |
+| `scheduler_state`, `pnv_sync_runs` | Job locks and the history of catalogue refreshes | `nextRunAt`, `lockedUntil` |
 
 ---
 
@@ -234,6 +239,6 @@ Export Config (from export_configs collection)
 | PNV (Partner.net Vision) | Product source data (CSV) | HTTP (axios) |
 | Metakocka | Stock levels & pricelist pricing | HTTP (axios) |
 | Google Gemini | AI product categorization | `@google/generative-ai` |
-| MongoDB | Primary data store | `mongodb` (native driver) |
+| PostgreSQL | Primary data store | `postgres` |
 | PostHog | Analytics & request tracking | `posthog-node` |
 | Auth0 | JWT authentication | `express-oauth2-jwt-bearer` |

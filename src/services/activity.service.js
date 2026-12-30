@@ -1,4 +1,4 @@
-const { getDb } = require('./db/mongo.service');
+const { activity } = require('../repositories');
 
 /**
  * Partner activity instrumentation.
@@ -11,8 +11,6 @@ const { getDb } = require('./db/mongo.service');
  * analytics.service.js stub).
  */
 
-const ACTIVITY_COLLECTION = 'activity_log';
-const ROLLUP_COLLECTION = 'partner_activity';
 
 /** Allowed event types — keep in sync with the admin "most interacted with" UI. */
 const EVENT_TYPES = Object.freeze([
@@ -39,7 +37,7 @@ const LOGIN_GAP_MS = 30 * 60 * 1000;
 async function recordActivity(eventType, { ownerSub, email = null, resourceType = null, resourceId = null, metadata = {} } = {}) {
     if (!ownerSub) return; // anonymous / api-key-without-owner traffic is not attributed
     try {
-        await getDb().collection(ACTIVITY_COLLECTION).insertOne({
+        await activity.insert({
             ownerSub,
             email,
             eventType,
@@ -63,24 +61,7 @@ async function recordActivity(eventType, { ownerSub, email = null, resourceType 
 async function touchLastActive(ownerSub, email = null) {
     if (!ownerSub) return;
     try {
-        const db = getDb();
-        const now = new Date();
-        const prev = await db.collection(ROLLUP_COLLECTION).findOne(
-            { ownerSub },
-            { projection: { lastActiveAt: 1 } }
-        );
-        const isNewSession = !prev?.lastActiveAt || (now - new Date(prev.lastActiveAt)) > LOGIN_GAP_MS;
-
-        await db.collection(ROLLUP_COLLECTION).updateOne(
-            { ownerSub },
-            {
-                $set: { ownerSub, email, lastActiveAt: now },
-                ...(isNewSession ? { $inc: { loginCount: 1 } } : {})
-            },
-            { upsert: true }
-        );
-
-        if (isNewSession) {
+        if (await activity.touch(ownerSub, email, LOGIN_GAP_MS)) {
             await recordActivity('login', { ownerSub, email });
         }
     } catch (err) {
@@ -90,32 +71,12 @@ async function touchLastActive(ownerSub, email = null) {
 
 /** The email a partner last signed in with, or null. */
 async function getPartnerEmail(ownerSub) {
-    const row = await getDb().collection(ROLLUP_COLLECTION).findOne({ ownerSub });
-    return row?.email || null;
-}
-
-/**
- * Creates indexes for the activity collections. Called once at startup.
- */
-async function ensureIndexes() {
-    try {
-        const db = getDb();
-        await db.collection(ACTIVITY_COLLECTION).createIndex({ ownerSub: 1, timestamp: -1 });
-        await db.collection(ACTIVITY_COLLECTION).createIndex({ ownerSub: 1, eventType: 1 });
-        await db.collection(ROLLUP_COLLECTION).createIndex({ ownerSub: 1 }, { unique: true });
-        await db.collection('partner_notes').createIndex({ ownerSub: 1, createdAt: -1 });
-        console.log('[activity] Activity indexes ensured.');
-    } catch (err) {
-        console.error('[activity] Index creation error:', err.message);
-    }
+    return (await activity.findPartner(ownerSub))?.email || null;
 }
 
 module.exports = {
-    ACTIVITY_COLLECTION,
-    ROLLUP_COLLECTION,
     EVENT_TYPES,
     recordActivity,
     touchLastActive,
-    getPartnerEmail,
-    ensureIndexes
+    getPartnerEmail
 };

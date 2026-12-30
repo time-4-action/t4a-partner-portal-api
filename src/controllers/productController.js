@@ -1,5 +1,8 @@
 const productService = require('../services/product.service');
+const { share } = require('../utils/share');
 const { isStaff } = require('../utils/staff');
+
+const { SEARCH_MAX_LENGTH, SEARCH_MAX_WORDS } = productService;
 
 /** Who is asking: decides which feed products they see on the Categories page. */
 const viewerOf = (req) => ({ sub: req.auth?.payload?.sub, staff: isStaff(req) });
@@ -56,8 +59,12 @@ exports.clearAiCategoriesForExport = async (req, res) => {
 exports.getAllProducts = async (req, res) => {
     try {
         // A valid x-api-key unlocks the full catalogue (incl. unpublished/inactive).
-        const data = await productService.getAllProducts({ publishedOnly: !req.hasFullAccess });
-        res.json({ success: true, data });
+        if (req.hasFullAccess) return res.json({ success: true, data: await productService.getAllProducts() });
+        // Writing the catalogue as JSON takes longer than reading it, so the text is shared too.
+        const body = await share('published products', async () => JSON.stringify({
+            success: true, data: await productService.getAllProducts({ publishedOnly: true })
+        }));
+        res.type('json').send(body);
     } catch (error) {
         res.status(500).json({ success: false, message: error.message });
     }
@@ -81,6 +88,9 @@ exports.searchProducts = async (req, res) => {
         const { q, cat } = req.query;
         if (!q || q.trim().length < 2) {
             return res.status(400).json({ success: false, message: 'Query param q must be at least 2 characters.' });
+        }
+        if (productService.isSearchTooLong(q.trim())) {
+            return res.status(400).json({ success: false, message: `Query param q can have at most ${SEARCH_MAX_LENGTH} characters and ${SEARCH_MAX_WORDS} different words.` });
         }
         const data = await productService.searchProducts(q.trim(), cat || null, {
             includeUnpublished: Boolean(req.hasFullAccess),

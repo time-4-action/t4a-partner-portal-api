@@ -7,9 +7,9 @@
 Syncs products from PNV, enriches with stock & pricing from Metakocka,
 categorizes with AI, and exports to CSV / JSON / XML.
 
-[![Node.js](https://img.shields.io/badge/Node.js-22_LTS-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-26-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![Express](https://img.shields.io/badge/Express-5.x-000000?logo=express&logoColor=white)](https://expressjs.com/)
-[![MongoDB](https://img.shields.io/badge/MongoDB-7.0-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](#docker)
 
@@ -19,7 +19,7 @@ categorizes with AI, and exports to CSV / JSON / XML.
 
 ## Overview
 
-This API serves as the backbone of the Patrik product management pipeline. It connects multiple data sources into a single MongoDB store and exposes flexible export endpoints for downstream consumers like Shopify, Recharge, and custom integrations.
+This API serves as the backbone of the Patrik product management pipeline. It connects multiple data sources into a single PostgreSQL database and exposes flexible export endpoints for downstream consumers like Shopify, Recharge, and custom integrations.
 
 **Key capabilities:**
 
@@ -44,7 +44,7 @@ This API serves as the backbone of the Patrik product management pipeline. It co
                        │                 │             └────────────┘
                        │                 │
   ┌─────────┐  batch   │                 │   query    ┌────────────┐
-  │ Gemini  │ <------> │                 │ <--------> │  MongoDB   │
+  │ Gemini  │ <------> │                 │ <--------> │ PostgreSQL │
   │  (AI)   │          │                 │            │            │
   └─────────┘          └────────┬────────┘            └────────────┘
                                 │
@@ -60,8 +60,8 @@ This API serves as the backbone of the Patrik product management pipeline. It co
 
 ### Prerequisites
 
-- **Node.js** 22 LTS (or compatible)
-- **MongoDB** 7.0+
+- **Node.js** 26 (at least 22.12)
+- **PostgreSQL** 18
 - PNV admin credentials
 - Metakocka API key
 - Google Gemini API key *(optional, for AI categorization)*
@@ -79,7 +79,7 @@ npm install
 Copy the example environment file and fill in your credentials:
 
 ```bash
-cp .env.development .env
+cp .env.example .env
 ```
 
 See the [Environment Variables](docs/deployment.md#environment-variables) reference for all available options.
@@ -118,7 +118,7 @@ The sync pipeline runs as a background job triggered by n8n webhooks:
 1. Authenticate with PNV  ─>  trigger CSV export  ─>  download CSV
 2. Parse CSV  ─>  map fields  ─>  normalize product data
 3. Enrich with Metakocka stock levels and pricelist pricing
-4. Upsert into MongoDB  ─>  soft-delete removed products
+4. Upsert into the database  ─>  soft-delete removed products
 5. (Optional) AI categorization pass with Google Gemini
 6. Callback to n8n webhook URL on completion
 ```
@@ -167,15 +167,16 @@ t4a-partner-portal-api/
 │   │   ├── metakocka/        # Metakocka API config
 │   │   └── pnv/              # PNV field mappings
 │   ├── controllers/          # Request handlers
+│   ├── db/                   # PostgreSQL pool, migrations, table operations
 │   ├── jobs/                 # Background job orchestration
 │   │   └── pnv/              # PNV sync job implementation
 │   ├── middleware/            # Auth, analytics, logging
 │   ├── models/               # Data models
+│   ├── repositories/         # Every database query
 │   ├── routes/               # Route definitions
 │   │   └── export/           # Route aggregation & middleware
 │   └── services/             # Business logic
 │       ├── ai/               # Gemini AI categorization
-│       ├── db/               # MongoDB connection & migrations
 │       ├── metakocka/        # Stock & pricing queries
 │       └── pnv/              # PNV sync & CSV processing
 ├── docs/                     # Documentation

@@ -102,7 +102,7 @@ const downloadFile = async (fileUrl, savePath, cookie) => {
  * 3.  Triggers the product export file generation on the PNV server and fetches the download link.
  * 4.  Constructs the full URL for the file and defines the local save path.
  * 5.  Downloads the product CSV file to the local filesystem.
- * 6.  Triggers the `processPnvProductExport` service to parse the CSV, transform the data, and sync it with the MongoDB database.
+ * 6.  Triggers the `processPnvProductExport` service to parse the CSV, transform the data, and sync it with the database.
  *
  * Each major step is wrapped in `monitorFunction` for performance and error tracking.
  *

@@ -1,52 +1,19 @@
-const { getDb } = require('../services/db/mongo.service');
-const { ObjectId } = require('mongodb');
+const { categories } = require('../repositories');
+const { isValidId } = require('../utils/ids');
 
-const getAllCategories = async () => {
-    const db = getDb();
-    return db.collection('categories').find({}).toArray();
-};
+const getAllCategories = async () => categories.list();
 
-const getCategoriesByExportId = async (exportId) => {
-    const db = getDb();
-    return db.collection('categories').find({ exportId }).sort({ label: 1 }).toArray();
-};
+const getCategoriesByExportId = async (exportId) => categories.listBySetInLabelOrder(exportId);
 
-const createCategory = async (exportId, label) => {
-    const db = getDb();
-    const doc = { exportId, label };
-    const result = await db.collection('categories').insertOne(doc);
-    return { _id: result.insertedId, ...doc };
-};
+const createCategory = async (exportId, label) => categories.insert({ exportId, label });
 
-const createManyCategories = async (items) => {
-    const db = getDb();
-    if (!items.length) return 0;
-    const result = await db.collection('categories').insertMany(items);
-    return result.insertedCount;
-};
+const createManyCategories = async (items) => (items.length ? categories.insertMany(items) : 0);
 
-const updateCategory = async (id, label) => {
-    const db = getDb();
-    if (!ObjectId.isValid(id)) return null;
-    return db.collection('categories').findOneAndUpdate(
-        { _id: new ObjectId(id) },
-        { $set: { label } },
-        { returnDocument: 'after' }
-    );
-};
+const updateCategory = async (id, label) => (isValidId(id) ? categories.updateLabel(id, label) : null);
 
-const deleteCategory = async (id) => {
-    const db = getDb();
-    if (!ObjectId.isValid(id)) return 0;
-    const result = await db.collection('categories').deleteOne({ _id: new ObjectId(id) });
-    return result.deletedCount;
-};
+const deleteCategory = async (id) => (isValidId(id) ? categories.remove(id) : 0);
 
-const deleteCategoriesByExportId = async (exportId) => {
-    const db = getDb();
-    const result = await db.collection('categories').deleteMany({ exportId });
-    return result.deletedCount;
-};
+const deleteCategoriesByExportId = async (exportId) => categories.removeBySet(exportId);
 
 module.exports = {
     getAllCategories,

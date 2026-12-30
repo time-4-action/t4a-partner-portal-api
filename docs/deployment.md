@@ -26,8 +26,7 @@ The complete list, with defaults and what breaks without each, is `env.md` (chec
 | **Scheduling** | | | |
 | `PRODUCTS_DOWNLOAD_SCHEDULE` | No | -- | 5-field cron (e.g. `0 * * * *`) for the in-app PNV catalogue refresh (sync → AI categorization → Shopify push). Unset/`off` = disabled (webhook endpoints only) |
 | **Database** | | | |
-| `MONGO_URI` | Yes | -- | MongoDB connection string |
-| `MONGO_DB_NAME` | Yes | -- | MongoDB database name |
+| `DATABASE_URL` | Yes | -- | PostgreSQL 18 connection string |
 | **Security** | | | |
 | `WEBHOOK_API_KEY` | Yes | -- | Secret key for webhook endpoint authentication |
 
@@ -115,8 +114,8 @@ is public, so it never prints the service's own log: read that on the server wit
 (`https://api.time-4-action.com`, override with the `PRODUCTION_URL` repository
 variable).
 
-`/api/export/healthz` is a bare liveness probe: no auth, no logging, no MongoDB,
-PNV or Metakocka. The process only listens after MongoDB connected at startup, so
+`/api/export/healthz` is a bare liveness probe: no auth, no logging, no database,
+PNV or Metakocka. The process only listens after the database is migrated at startup, so
 "up" still means the app booted; a later dependency outage never triggers a
 rollback. `/api/export/health` remains the detailed dependency check.
 
@@ -168,7 +167,7 @@ month (npm minor + patch, GitHub Actions); each goes through `check`.
 
 - [ ] Set `NODE_ENV=production`
 - [ ] Configure all required environment variables
-- [ ] Ensure MongoDB is accessible from the deployment environment
+- [ ] Ensure PostgreSQL is accessible from the deployment environment
 - [ ] Set a strong, unique `WEBHOOK_API_KEY`
 - [ ] Mount persistent volume to `/data` for Docker deployments
 - [ ] Verify PNV and Metakocka connectivity via the [health endpoint](api/health.md)
@@ -204,14 +203,18 @@ See [Health Check API](api/health.md) for details on status values and troublesh
 ## Production on t4a (since 2026-11-06)
 
 Production moved from t2 to t4a (Hetzner, `77.42.42.60`; time-4-action/t4a-infra, `servers/t4a`), together with
-the other apps on the shared `t4a` MongoDB database (t4a-partner-portal-api, t4a-admin, t4a-chat-ui, t4a-mcp).
+the other apps that shared the `t4a` MongoDB database (t4a-partner-portal-api, t4a-admin, t4a-chat-ui, t4a-mcp). Since then
+this service has a PostgreSQL database of its own; the one-time copy is described in `scripts/mongo-migration/README.md`.
 Where this document says `/data/stack/apps/time-4-action/export/api` or nginx, that was t2.
 
 - `/srv/export-api` (owned by `deploy`) holds `docker-compose.yaml` (= `deploy/docker-compose.t4a.yaml` in this repo: Traefik labels,
   loopback port 3001 for the deploy's health check) and `data/` (mounted as `/data`: `.env`, `pnv/`). Traefik (`/srv/edge`) routes `https://api.time-4-action.com/api/*` (only `/api/`, as on t2)
   here, behind Cloudflare.
-- MongoDB is t4a's shared one (`/srv/mongo`): `MONGO_URI` is `mongodb://export-api:...@mongo:27017/t4a?authSource=t4a`
-  (this app's own user, `readWrite` on `t4a`). The container joins the external `mongo` network.
+- PostgreSQL is t4a's shared one (`/srv/postgres`): `DATABASE_URL` points at `postgres:5432` with this app's own database and
+  role. The container joins the external `db` network. The pool holds 8 connections; the role allows 30.
+  One more connection holds the service's lock: a second container on the same database logs "another instance of the service is
+  running" and does not answer until the first one has ended, so a deploy must stop the old container (as `docker compose up -d` does).
+  It begins 5 seconds after that, so that a first one that only lost its lock has stopped too.
 - CORS: the app sets no CORS headers; Traefik's `api-cors` middleware (labels in the compose file) sends what
   nginx did: any origin, the usual methods and headers, `Content-Disposition` exposed, preflight answered.
 - The `production` environment overrides the organization's deploy secrets: `PROD_DEPLOY_HOST` (`77.42.42.60`),

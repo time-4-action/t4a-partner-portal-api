@@ -1,6 +1,6 @@
 # ---- Base Stage ----
-# Use an official Node.js Long-Term Support (LTS) version on a lean OS like Alpine.
-FROM node:alpine AS base
+# Node.js 26 on Alpine. The postgres package needs at least 22.12: it is an ES module loaded with require().
+FROM node:26-alpine AS base
 
 # Set the working directory in the container
 WORKDIR /usr/src/app

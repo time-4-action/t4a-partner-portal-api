@@ -7,7 +7,7 @@ integration page. The first client is **Recharge Hub** (`recharge-si/recharge-hu
 `docs/sources.md` in that repository, and the two documents describe the same wire format.
 
 Built 2026-09-22. Verified end to end by `scripts/sources-api-smoke.js` against a throwaway
-MongoDB with Shopify stubbed (see the bottom of this page).
+PostgreSQL with Shopify stubbed (see the bottom of this page).
 
 ## What it is on this side
 
@@ -167,8 +167,8 @@ through every scope save.
 ## Smoke test
 
 ```
-docker run -d --rm --name sources-api-test-mongo -p 27099:27017 mongo:7
-MONGO_URI=mongodb://localhost:27099 MONGO_DB_NAME=sources_smoke node scripts/sources-api-smoke.js
+docker run -d --rm --name sources-api-test-pg -p 127.0.0.1:55499:5432 -e POSTGRES_PASSWORD=test -e POSTGRES_DB=sources_smoke postgres:18-alpine
+DATABASE_URL=postgres://postgres:test@localhost:55499/sources_smoke node scripts/sources-api-smoke.js
 ```
 
 Seeds a store, a catalogue export and a feed, mints a key and walks every endpoint and refusal,

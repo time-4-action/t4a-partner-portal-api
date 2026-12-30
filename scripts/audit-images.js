@@ -6,7 +6,8 @@ const dotenv = require('dotenv');
 const path = require('path');
 dotenv.config({ path: path.join(process.cwd(), '.env') });
 
-const { connectToDb, getDb } = require('../src/services/db/mongo.service');
+const { sql } = require('../src/db');
+const tables = require('../src/db/tables');
 const { getValidAccessToken } = require('../src/services/shopify/shopifyToken.service');
 const { graphqlRequest } = require('../src/services/shopify/shopifyGraphql.service');
 
@@ -17,13 +18,11 @@ const MEDIA_Q = `query($id: ID!) { product(id: $id) {
 } }`;
 
 (async () => {
-    await connectToDb();
-    const db = getDb();
-    const conn = await db.collection('shopify_connections').findOne({ status: 'active' });
+    const conn = await tables.shopify_connections.findOne(sql`status = 'active'`);
     const token = await getValidAccessToken(String(conn._id));
     const shop = conn.shopDomain;
 
-    const rows = await db.collection('shopify_product_map').find({ connectionId: conn._id }).toArray();
+    const rows = await tables.shopify_product_map.find(sql`connection_id = ${conn._id}`);
     const byProduct = new Map();
     for (const r of rows) {
         if (r.shopifyProductId && !byProduct.has(r.shopifyProductId)) byProduct.set(r.shopifyProductId, r);
@@ -32,8 +31,8 @@ const MEDIA_Q = `query($id: ID!) { product(id: $id) {
 
     let issues = 0;
     for (const [pid, row] of byProduct) {
-        const prod = await db.collection('products').findOne({ code: row.parentCode }) ||
-                     await db.collection('external_products').findOne({ code: row.parentCode });
+        const prod = await tables.products.findOne(sql`code = ${row.parentCode}`) ||
+                     await tables.external_products.findOne(sql`code = ${row.parentCode}`);
         const data = await graphqlRequest(shop, token, MEDIA_Q, { id: pid });
         const p = data.product;
         if (!p) { console.log(`!! ${row.parentCode}: product GONE in store`); issues++; continue; }

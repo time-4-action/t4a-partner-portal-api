@@ -1,11 +1,9 @@
 /**
  * Offline assertions for the compare-at price + existing-sale policy (progress doc §9).
- * No DB, no store — the mongo module only needs the env vars to exist at require time.
+ * No DB, no store — the services only need the key to exist at require time.
  *
  *   node scripts/scratch-compare-at.js
  */
-process.env.MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost:27017';
-process.env.MONGO_DB_NAME = process.env.MONGO_DB_NAME || 'scratch';
 process.env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || 'scratch';
 
 const assert = require('assert');

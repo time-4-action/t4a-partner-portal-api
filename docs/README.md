@@ -7,7 +7,7 @@ Documentation for the **Time-4-Action Partner Portal API**, served from
 
 | Document | Description |
 |----------|-------------|
-| [Architecture](architecture.md) | System design, data flow, components, and MongoDB collections |
+| [Architecture](architecture.md) | System design, data flow, components, and database tables |
 | [Deployment](deployment.md) | Docker setup, environment variables, and production checklist |
 | [Releasing](RELEASING.md) | Version tags and GitHub Releases process |
 

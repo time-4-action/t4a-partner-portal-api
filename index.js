@@ -14,11 +14,8 @@ if (process.env.NODE_ENV === 'development') {
 console.log(`App Started (${process.env.NODE_ENV})`);
 
 const { app } = require('./src/app');
-const { connectToDb } = require('./src/services/db/mongo.service');
-const { ensureIndexesAndMigrate } = require('./src/services/customExport.service');
-const { ensureIndexes: ensureShopifyIndexes } = require('./src/services/shopify/shopifyConnection.service');
-const { ensureIndexes: ensureExternalIndexes } = require('./src/services/external/ownSource.service');
-const { ensureIndexes: ensureActivityIndexes } = require('./src/services/activity.service');
+const { takeInstanceLock } = require('./src/db/instanceLock');
+const { database, exportConfigs, appRegistrations } = require('./src/repositories');
 const externalScheduler = require('./src/services/external/externalScheduler.service');
 const pnvScheduler = require('./src/services/pnv/pnvScheduler.service');
 const shopifyPendingCleanup = require('./src/services/shopify/pendingCleanup.service');
@@ -29,12 +26,10 @@ const PORT = process.env.PORT || 3000;
 
 const startServer = async () => {
 
-  await connectToDb();
-  await ensureIndexesAndMigrate();
-  await ensureShopifyIndexes();
-  await ensureExternalIndexes();
-  await ensureActivityIndexes();
-  await pnvScheduler.ensureIndexes();
+  await database.assertHasData();
+  await takeInstanceLock();
+  await database.migrate();
+  await exportConfigs.backfillOwners();
 
   // Runs execute in this process, so any still marked running died with the previous one
   // (a deploy or a crash mid-run). Close them before serving, or they spin for ever and the
@@ -48,6 +43,11 @@ const startServer = async () => {
   app.listen(PORT, () => {
     console.log(`Server is running on http://localhost:${PORT}`);
   });
+
+  // App credentials parked during a store's install expire after an hour; delete them.
+  setInterval(() => {
+    appRegistrations.removeExpired().catch((err) => console.error('[db] expired app registrations:', err.message));
+  }, 60_000).unref();
 
   // Portal-driven Own Source feed scheduler (design §8.2) — self-serve, no n8n.
   externalScheduler.start();

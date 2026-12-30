@@ -1,7 +1,6 @@
 const Anthropic = require('@anthropic-ai/sdk');
-const { ObjectId } = require('mongodb');
 
-const { getDb } = require('../db/mongo.service');
+const { productMap, products, externalProducts } = require('../../repositories');
 const { logAiUsage } = require('./analytics.service');
 const { SourcesApiError } = require('../shopify/sourcesApi.service');
 
@@ -28,7 +27,6 @@ const { SourcesApiError } = require('../shopify/sourcesApi.service');
  */
 
 const MODEL_NAME = 'claude-haiku-4-5';
-const MAP_COLLECTION = 'shopify_product_map';
 
 /** Request limits. One categorize call covers a review page; one extraction is one product. */
 const LIMITS = {
@@ -97,17 +95,6 @@ function productIn(raw, field) {
 
 /* ───────────────────────── What the portal knows ───────────────────────── */
 
-let mapIndexReady = null;
-function ensureMapIndex(db) {
-    mapIndexReady = mapIndexReady || db.collection(MAP_COLLECTION)
-        .createIndex({ connectionId: 1, shopifyProductId: 1 })
-        .catch((error) => {
-            mapIndexReady = null;
-            console.error('[sources-api-ai] map index:', error.message);
-        });
-    return mapIndexReady;
-}
-
 const textFromHtml = (html) => String(html || '')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ')
@@ -123,13 +110,8 @@ async function supplierFacts(connection, shopifyProductIds) {
     const ids = [...new Set(shopifyProductIds.filter(Boolean))];
     const facts = new Map();
     if (ids.length === 0) return facts;
-    const db = getDb();
-    await ensureMapIndex(db);
 
-    const connectionId = connection._id instanceof ObjectId ? connection._id : new ObjectId(String(connection._id));
-    const rows = await db.collection(MAP_COLLECTION)
-        .find({ connectionId, shopifyProductId: { $in: ids } }, { projection: { shopifyProductId: 1, parentCode: 1 } })
-        .toArray();
+    const rows = await productMap.listByShopifyProducts(connection._id, ids);
     const codeOf = new Map(rows.filter((r) => r.parentCode).map((r) => [r.shopifyProductId, String(r.parentCode)]));
     const codes = [...new Set(codeOf.values())];
     if (codes.length === 0) return facts;
@@ -139,12 +121,9 @@ async function supplierFacts(connection, shopifyProductIds) {
     const feedIds = (connection.config && Array.isArray(connection.config.scopes) ? connection.config.scopes : [])
         .filter((s) => s && s.type === 'own_source' && s.feedId)
         .map((s) => s.feedId);
-    const projection = { code: 1, product_name: 1, vendor: 1, categories: 1, tags: 1, detailed_description: 1, ai_categories: 1 };
     const [feedRows, catalogueRows] = await Promise.all([
-        feedIds.length
-            ? db.collection('external_products').find({ feedId: { $in: feedIds }, ownerSub: connection.ownerSub, code: { $in: codes } }, { projection }).toArray()
-            : Promise.resolve([]),
-        db.collection('products').find({ code: { $in: codes } }, { projection }).toArray()
+        feedIds.length ? externalProducts.listByCodes(connection.ownerSub, feedIds, codes) : [],
+        products.listByCodes(codes)
     ]);
     const byCode = new Map();
     for (const row of [...catalogueRows, ...feedRows]) byCode.set(String(row.code), row);

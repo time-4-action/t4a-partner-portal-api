@@ -1,23 +1,17 @@
-const { getDb } = require('../db/mongo.service');
-const { ObjectId } = require('mongodb');
+const { syncJobs } = require('../../repositories');
+const { isValidId } = require('../../utils/ids');
 
 /**
- * Data-access layer for `shopify_sync_jobs` (design §6/§8.6).
+ * The history of Shopify pushes (design §6/§8.6).
  *
- * One document = one **sync run** (a manual "Sync now", a connect-time push, or a future
+ * One row = one **sync run** (a manual "Sync now", a connect-time push, or a future
  * triggered/scheduled run). A run-grained model is deliberate: a per-variant row per sync
- * would bloat the collection (catalogue size × every run) with no upside — the per-variant
+ * would bloat the table (catalogue size × every run) with no upside — the per-variant
  * outcome that matters operationally is the *unmatched* report and the map state, both of
  * which live elsewhere. Each run carries its own counts and the unmatched/error lists from
  * that run, which is exactly what the partner UI's "Sync activity" + "Needs attention"
  * panels render.
- *
- * Index `{connectionId, status}` is created at startup in shopifyConnection.service.
  */
-
-const COLLECTION_NAME = 'shopify_sync_jobs';
-
-const toObjectId = (id) => (id instanceof ObjectId ? id : new ObjectId(id));
 
 const EMPTY_COUNTS = { inScope: 0, matched: 0, pushed: 0, unmatched: 0, failed: 0, pricesPushed: 0, compareAtPushed: 0, salesLeft: 0, contentPushed: 0, optionsRenamed: 0, optionValuesFixed: 0, imagesPushed: 0, variantImagesLinked: 0, publishedProducts: 0, createdProducts: 0, createdForReview: 0, createdVariants: 0, locationsActivated: 0 };
 
@@ -25,7 +19,7 @@ const EMPTY_COUNTS = { inScope: 0, matched: 0, pushed: 0, unmatched: 0, failed: 
  * Opens a run in `running` state. Returned immediately to the controller so the HTTP
  * response can hand the UI a job id to poll while the push proceeds in the background.
  *
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @param {string} shopDomain
  * @param {{ type?: string, trigger?: string }} [opts]
  * @returns {Promise<Object>} the inserted job document
@@ -33,7 +27,7 @@ const EMPTY_COUNTS = { inScope: 0, matched: 0, pushed: 0, unmatched: 0, failed: 
 async function startRun(connectionId, shopDomain, { type = 'inventory', trigger = 'manual', scopeIds = null } = {}) {
     const now = new Date();
     const doc = {
-        connectionId: toObjectId(connectionId),
+        connectionId,
         shopDomain,
         type,
         trigger,
@@ -51,94 +45,65 @@ async function startRun(connectionId, shopDomain, { type = 'inventory', trigger 
         createdAt: now,
         updatedAt: now
     };
-    const result = await getDb().collection(COLLECTION_NAME).insertOne(doc);
-    return { ...doc, _id: result.insertedId };
+    return syncJobs.insert(doc);
 }
 
 /**
  * Closes a run. `status` is 'done' on a clean push, 'partial' when some items were
  * unmatched/failed, or 'failed' when the run aborted before pushing.
  *
- * @param {ObjectId|string} jobId
+ * @param {string} jobId
  * @param {{ status:string, counts?:Object, unmatched?:Array, errors?:Array, error?:string|null }} result
  */
 async function finishRun(jobId, { status, counts, unmatched, errors, scopes, error }) {
     const now = new Date();
-    await getDb().collection(COLLECTION_NAME).updateOne(
-        { _id: toObjectId(jobId) },
-        {
-            $set: {
-                status,
-                counts: { ...EMPTY_COUNTS, ...(counts || {}) },
-                unmatched: unmatched || [],
-                errors: errors || [],
-                // What ran where: [{ type, source, locationId, ownership, products }] per scope.
-                scopes: scopes || [],
-                error: error || null,
-                finishedAt: now,
-                updatedAt: now
-            }
-        }
-    );
+    await syncJobs.update(jobId, {
+        status,
+        counts: { ...EMPTY_COUNTS, ...(counts || {}) },
+        unmatched: unmatched || [],
+        errors: errors || [],
+        // What ran where: [{ type, source, locationId, ownership, products }] per scope.
+        scopes: scopes || [],
+        error: error || null,
+        finishedAt: now,
+        updatedAt: now
+    });
 }
 
 /**
  * Returns the most recent runs for a connection, newest first.
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @param {number} [limit]
  * @returns {Promise<Object[]>}
  */
 async function listRecentRuns(connectionId, limit = 20) {
-    return getDb()
-        .collection(COLLECTION_NAME)
-        .find({ connectionId: toObjectId(connectionId) })
-        .sort({ startedAt: -1 })
-        .limit(limit)
-        .toArray();
+    return syncJobs.listByConnections([connectionId], limit);
 }
 
 /**
  * The most recent runs that covered one scope, newest first: a run asked for that scope
  * (`scopeIds`), a run whose per-scope summary names it, or a legacy whole-connection run that
  * predates scope ids (`scopeIds` null and no summary ids — it ran every scope there was).
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @param {string} scopeId
  * @param {number} [limit]
  */
 async function listRunsForScope(connectionId, scopeId, limit = 20) {
-    return getDb()
-        .collection(COLLECTION_NAME)
-        .find({
-            connectionId: toObjectId(connectionId),
-            $or: [
-                { scopeIds: scopeId },
-                { 'scopes.id': scopeId },
-                { scopeIds: null, 'scopes.id': { $exists: false } }
-            ]
-        })
-        .sort({ startedAt: -1 })
-        .limit(limit)
-        .toArray();
+    return syncJobs.listByScope(connectionId, scopeId, limit);
 }
 
 /** One run by id, or null. The caller checks it belongs to the connection it is asking for. */
 async function getRun(jobId) {
-    if (!ObjectId.isValid(jobId)) return null;
-    return getDb().collection(COLLECTION_NAME).findOne({ _id: toObjectId(jobId) });
+    return isValidId(jobId) ? syncJobs.findById(jobId) : null;
 }
 
 /**
  * The latest run for a connection, or null. Source of the live "Needs attention" report.
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  * @returns {Promise<Object|null>}
  */
 async function getLatestRun(connectionId) {
-    const [run] = await getDb()
-        .collection(COLLECTION_NAME)
-        .find({ connectionId: toObjectId(connectionId) })
-        .sort({ startedAt: -1 })
-        .limit(1)
-        .toArray();
+    const [run] = await syncJobs.listByConnections([connectionId], 1);
     return run || null;
 }
 
@@ -146,14 +111,10 @@ async function getLatestRun(connectionId) {
  * Marks any still-`running` runs for a connection as failed. Called at startup-adjacent
  * points / before a new run so a process crash mid-sync can't leave a zombie "running" row
  * spinning in the UI forever.
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  */
 async function failStaleRuns(connectionId) {
-    const now = new Date();
-    await getDb().collection(COLLECTION_NAME).updateMany(
-        { connectionId: toObjectId(connectionId), status: 'running' },
-        { $set: { status: 'failed', error: 'Interrupted — superseded by a new run', finishedAt: now, updatedAt: now } }
-    );
+    await syncJobs.failRunning('Interrupted — superseded by a new run', connectionId);
 }
 
 /**
@@ -166,26 +127,20 @@ async function failStaleRuns(connectionId) {
  * @returns {Promise<number>} runs marked
  */
 async function failInterruptedRuns() {
-    const now = new Date();
-    const result = await getDb().collection(COLLECTION_NAME).updateMany(
-        { status: 'running' },
-        { $set: { status: 'failed', error: 'Interrupted — the portal restarted during this run. Run it again.', finishedAt: now, updatedAt: now } }
-    );
-    return result.modifiedCount || 0;
+    return syncJobs.failRunning('Interrupted — the portal restarted during this run. Run it again.');
 }
 
 /**
  * Removes every sync-run record for a connection. Called on portal disconnect and on the
  * `shop/redact` GDPR webhook so no run history (shop domain, SKU lists) outlives the
  * connection it belongs to.
- * @param {ObjectId|string} connectionId
+ * @param {string} connectionId
  */
 async function deleteForConnection(connectionId) {
-    await getDb().collection(COLLECTION_NAME).deleteMany({ connectionId: toObjectId(connectionId) });
+    await syncJobs.removeByConnection(connectionId);
 }
 
 module.exports = {
-    COLLECTION_NAME,
     EMPTY_COUNTS,
     startRun,
     finishRun,

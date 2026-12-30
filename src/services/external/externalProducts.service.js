@@ -1,32 +1,17 @@
-const { getDb } = require('../db/mongo.service');
+const { externalProducts } = require('../../repositories');
 
 /**
- * Data-access for the `external_products` collection (design §4.2) — ingested feed products,
+ * Ingested feed products (design §4.2),
  * stored in the INTERNAL `products` shape so the Shopify push reuses everything (buildScope /
  * resolvePushPrice / resolveTagsArray). Physically isolated from Patrik's `products`, so the
- * PNV prune can never touch a feed and dropping a brand is one `deleteMany`.
+ * PNV prune can never touch a feed and dropping a brand is one delete.
  *
  * The mapping feed→internal lives in the importer; this module only persists, sweeps and reads.
  */
 
-const COLLECTION_NAME = 'external_products';
-
 /** Upserts each mapped product by `{ feedId, externalId }`, stamping the current importRunId. */
 async function bulkUpsert(feedId, ownerSub, importRunId, docs) {
-    if (!docs.length) return { created: 0, updated: 0 };
-    const db = getDb();
-    const ops = docs.map((d) => ({
-        updateOne: {
-            filter: { feedId, externalId: d.externalId },
-            update: {
-                $set: { ...d, feedId, ownerSub, importRunId, importedAt: new Date() },
-                $setOnInsert: { createdAt: new Date() }
-            },
-            upsert: true
-        }
-    }));
-    const res = await db.collection(COLLECTION_NAME).bulkWrite(ops, { ordered: false });
-    return { created: res.upsertedCount || 0, updated: res.modifiedCount || 0 };
+    return externalProducts.upsertMany(feedId, ownerSub, importRunId, docs);
 }
 
 /**
@@ -37,22 +22,9 @@ async function bulkUpsert(feedId, ownerSub, importRunId, docs) {
  *   - keep       → leave the last-known row untouched
  */
 async function sweep(feedId, importRunId, removalPolicy = 'delist') {
-    const db = getDb();
-    const filter = { feedId, importRunId: { $ne: importRunId } };
     if (removalPolicy === 'keep') return 0;
-
-    if (removalPolicy === 'zero_stock') {
-        const res = await db.collection(COLLECTION_NAME).updateMany(filter, [
-            { $set: { stock_amount: 0, 'child_products': { $map: { input: '$child_products', as: 'v', in: { $mergeObjects: ['$$v', { stock_amount: 0 }] } } }, importedAt: new Date() } }
-        ]);
-        return res.modifiedCount || 0;
-    }
-
-    // delist (default)
-    const res = await db.collection(COLLECTION_NAME).updateMany(filter, [
-        { $set: { published: false, active: false, 'child_products': { $map: { input: '$child_products', as: 'v', in: { $mergeObjects: ['$$v', { published: false }] } } }, importedAt: new Date() } }
-    ]);
-    return res.modifiedCount || 0;
+    if (removalPolicy === 'zero_stock') return externalProducts.zeroStockMissingFromRun(feedId, importRunId);
+    return externalProducts.delistMissingFromRun(feedId, importRunId);
 }
 
 /**
@@ -61,16 +33,12 @@ async function sweep(feedId, importRunId, removalPolicy = 'delist') {
  * per-variant publish), but a delisted parent (active:false) is excluded.
  */
 async function readPublished(feedId) {
-    const db = getDb();
-    return db.collection(COLLECTION_NAME)
-        .find({ feedId, active: true, published: true })
-        .toArray();
+    return externalProducts.listPublished(feedId);
 }
 
 /** Count of all rows for a feed (used by the wipe-guard ratio check). */
 async function countByFeed(feedId) {
-    const db = getDb();
-    return db.collection(COLLECTION_NAME).countDocuments({ feedId });
+    return externalProducts.countByFeed(feedId);
 }
 
 /**
@@ -80,23 +48,15 @@ async function countByFeed(feedId) {
  * Capped to keep the response bounded; sorted by name for a stable preview order.
  */
 async function listByFeed(feedId, limit = 1000) {
-    const db = getDb();
-    return db.collection(COLLECTION_NAME)
-        .find({ feedId })
-        .sort({ product_name: 1 })
-        .limit(limit)
-        .toArray();
+    return externalProducts.listByFeed(feedId, limit);
 }
 
 /** Removes every product for a feed (called when the feed is deleted). */
 async function deleteByFeed(feedId) {
-    const db = getDb();
-    const res = await db.collection(COLLECTION_NAME).deleteMany({ feedId });
-    return res.deletedCount || 0;
+    return externalProducts.deleteByFeed(feedId);
 }
 
 module.exports = {
-    COLLECTION_NAME,
     bulkUpsert,
     sweep,
     readPublished,

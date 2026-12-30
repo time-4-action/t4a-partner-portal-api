@@ -3,8 +3,7 @@ const assert = require('node:assert/strict');
 
 // The sync engine pulls in the Mongo and Anthropic modules, which refuse to load without these.
 // Dummy values only: nothing here connects or calls out (MongoClient connects lazily).
-process.env.MONGO_URI ??= 'mongodb://127.0.0.1:1';
-process.env.MONGO_DB_NAME ??= 'test';
+process.env.DATABASE_URL ??= 'postgres://127.0.0.1:1/test';
 process.env.ANTHROPIC_API_KEY ??= 'test';
 
 const sync = require('../src/services/shopify/shopifySync.service');

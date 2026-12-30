@@ -1,12 +1,12 @@
 const { test, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const axios = require('axios');
-const t = require('./support/app');
+const t = require('../support/app');
 const { createHmac } = require('node:crypto');
 const { store, sent, during, signed, api, partner, connection } = t;
 
-const cleanup = require('../src/services/shopify/pendingCleanup.service');
-const { decryptToken, encryptToken, hashClaimToken } = require('../src/services/shopify/crypto.service');
+const cleanup = require('../../src/services/shopify/pendingCleanup.service');
+const { decryptToken, encryptToken, hashClaimToken } = require('../../src/services/shopify/crypto.service');
 
 before(t.start);
 beforeEach(t.reset);
