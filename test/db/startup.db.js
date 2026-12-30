@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 
 process.env.TEST_BACKEND = '';
 const backend = require('../support/backend');
-const { tryStart } = require('../support/service');
+const { run, tryStart } = require('../support/service');
 const { sql } = require('../../src/db');
 
 const tables = async () => (await sql`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`).map((r) => r.tablename);
@@ -23,7 +23,7 @@ test('the service starts on a new database when told so, and stops without a dat
     assert.equal(service.exitCode, 0);
     assert.ok((await tables()).includes('schema_migrations'));
 
-    const broken = await tryStart({ ALLOW_EMPTY_DATABASE: 'on', DATABASE_URL: 'postgres://postgres:test@127.0.0.1:1/none' });
+    const broken = await tryStart({ ALLOW_EMPTY_DATABASE: 'on', DATABASE_WAIT_MS: '500', DATABASE_URL: 'postgres://postgres:test@127.0.0.1:1/none' });
     assert.equal(broken.healthy, false);
     assert.notEqual(broken.exitCode, 0, 'Docker restarts it only when it stops with an error');
 });
@@ -46,4 +46,53 @@ test('tables alone are not data', async () => {
     await require('../../src/db').migrate();
     const service = await tryStart();
     assert.deepEqual([service.healthy, service.exitCode], [false, 1], service.output);
+});
+
+const EMPTY = { ALLOW_EMPTY_DATABASE: 'on' };
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const lockHolders = () => sql`
+    SELECT a.pid FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'advisory' AND l.granted
+        AND a.application_name LIKE 't4a-portal %' AND a.datname = current_database()`;
+
+for (const [how, signal] of [['stopped, as in a deploy', 'SIGTERM'], ['killed, as in a crash', 'SIGKILL']]) {
+    test(`a second service waits until the first is ${how}`, { timeout: 90_000 }, async (t) => {
+        const first = await run(EMPTY);
+        assert.ok(await first.healthy(), first.output);
+        const [job] = await sql`INSERT INTO shopify_sync_jobs (id, doc) VALUES ('6a0000000000000000000001', '{"status": "running"}') RETURNING id`;
+        const second = await run(EMPTY);
+        t.after(() => Promise.all([first.stop('SIGKILL'), second.stop('SIGKILL')]));
+        assert.equal(await second.healthy(3000), false, 'it does not answer');
+        assert.match(second.output, /another instance of the service is running/);
+        assert.equal((await sql`SELECT status FROM shopify_sync_jobs WHERE id = ${job.id}`)[0].status, 'running', 'and leaves the work of the first alone');
+        await first.stop(signal);
+        assert.ok(await second.healthy(10_000), second.output);
+        assert.equal((await sql`SELECT status FROM shopify_sync_jobs WHERE id = ${job.id}`)[0].status, 'failed');
+    });
+}
+
+test('a running service keeps its place when its connections are cut, and stops when another one has it', { timeout: 90_000 }, async (t) => {
+    const first = await run(EMPTY);
+    assert.ok(await first.healthy(), first.output);
+    const second = await run(EMPTY);
+    t.after(() => Promise.all([first.stop('SIGKILL'), second.stop('SIGKILL')]));
+    for (let i = 0; i < 100 && !/waiting until it stops/.test(second.output); i++) await wait(100);
+    for (let i = 0; i < 3; i++) {
+        const [{ pid }] = await lockHolders();
+        await sql`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()`;
+        for (let n = 0; n < 50 && (await lockHolders())[0]?.pid === pid; n++) await wait(20);
+        await wait(1500);
+        assert.equal((await lockHolders()).length, 1);
+    }
+    assert.ok(await first.healthy(1000), first.output);
+    assert.equal(await second.healthy(500), false);
+    assert.equal(first.exitCode, null);
+
+    await second.stop('SIGKILL');
+    await sql.begin(async (tx) => {
+        await tx`SELECT pg_terminate_backend(${(await lockHolders())[0].pid})`;
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended('t4a-portal:service', 0))`;
+        await first.ended;
+    });
+    assert.equal(first.exitCode, 1);
+    assert.match(first.output, /another instance of the service took over/);
 });

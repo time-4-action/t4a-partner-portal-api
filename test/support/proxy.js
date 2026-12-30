@@ -7,7 +7,7 @@ async function startProxy() {
     const [serverPort, host] = [Number(target.port), target.hostname];
     const pairs = new Set();
     let paused = false;
-    let armed = false;
+    let armed = null;
 
     const server = net.createServer((client) => {
         const upstream = net.connect(serverPort, host);
@@ -15,10 +15,14 @@ async function startProxy() {
         pairs.add(pair);
         for (const s of [client, upstream]) {
             s.on('error', () => {});
-            s.on('close', () => { pairs.delete(pair); client.destroy(); upstream.destroy(); });
+            s.on('close', () => { if (pair.orphan) return; pairs.delete(pair); client.destroy(); upstream.destroy(); });
         }
         client.on('data', (data) => {
-            if (armed && /\bcommit\b/i.test(data.toString('latin1'))) { armed = false; pair.doomed = true; }
+            if (armed && /\bcommit\b/i.test(data.toString('latin1'))) {
+                pair[armed] = true;
+                armed = null;
+                if (pair.orphan) { client.destroy(); return; }
+            }
             upstream.write(data);
         });
         upstream.on('data', (data) => { if (pair.doomed) client.destroy(); else client.write(data); });
@@ -44,8 +48,10 @@ async function startProxy() {
         pause: () => hold(true),
         resume: () => hold(false),
         /** The next COMMIT reaches the database, but its answer does not come back. */
-        loseNextCommit: () => { armed = true; },
-        disarm: () => { armed = false; },
+        loseNextCommit: () => { armed = 'doomed'; },
+        /** The next COMMIT never reaches the database, which goes on waiting for it. */
+        holdBackNextCommit: () => { armed = 'orphan'; },
+        disarm: () => { armed = null; },
         close() { server.close(); cut(); }
     };
 }

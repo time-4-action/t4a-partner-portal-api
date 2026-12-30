@@ -20,19 +20,28 @@ function start(env) {
     return child;
 }
 
-/** Starts the service and answers whether it became healthy; it is stopped again. */
-async function tryStart(env = {}) {
+/** Starts the service. `healthy(ms)` waits for it and answers whether it answers, `stop(signal)` ends it. */
+async function run(env = {}) {
     const port = await freePort();
     const service = start({ PORT: String(port), ...env });
-    const ended = once(service, 'exit');
-    let healthy = false;
-    for (let i = 0; i < 300 && !healthy && service.exitCode === null; i++) {
-        await new Promise((r) => { setTimeout(r, 100); });
-        healthy = await fetch(`http://127.0.0.1:${port}/api/export/healthz`).then((r) => r.ok, () => false);
-    }
-    service.kill('SIGTERM');
-    await ended;
+    service.ended = once(service, 'exit');
+    service.healthy = async (ms = 30_000) => {
+        for (const end = Date.now() + ms; Date.now() < end && service.exitCode === null && service.signalCode === null;) {
+            if (await fetch(`http://127.0.0.1:${port}/api/export/healthz`).then((r) => r.ok, () => false)) return true;
+            await new Promise((r) => { setTimeout(r, 100); });
+        }
+        return false;
+    };
+    service.stop = async (signal = 'SIGTERM') => { service.kill(signal); await service.ended; };
+    return service;
+}
+
+/** Starts the service and answers whether it became healthy; it is stopped again. */
+async function tryStart(env) {
+    const service = await run(env);
+    const healthy = await service.healthy();
+    await service.stop();
     return { healthy, exitCode: service.exitCode, output: service.output };
 }
 
-module.exports = { tryStart };
+module.exports = { run, tryStart };
