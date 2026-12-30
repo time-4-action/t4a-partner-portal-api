@@ -212,6 +212,8 @@ Where this document says `/data/stack/apps/time-4-action/export/api` or nginx, t
   here, behind Cloudflare.
 - PostgreSQL is t4a's shared one (`/srv/postgres`): `DATABASE_URL` points at `postgres:5432` with this app's own database and
   role. The container joins the external `db` network. The pool holds 8 connections; the role allows 30.
+  One more connection holds the service's lock: a second container on the same database logs "another instance of the service is
+  running" and does not answer until the first one has ended, so a deploy must stop the old container (as `docker compose up -d` does).
 - CORS: the app sets no CORS headers; Traefik's `api-cors` middleware (labels in the compose file) sends what
   nginx did: any origin, the usual methods and headers, `Content-Disposition` exposed, preflight answered.
 - The `production` environment overrides the organization's deploy secrets: `PROD_DEPLOY_HOST` (`77.42.42.60`),

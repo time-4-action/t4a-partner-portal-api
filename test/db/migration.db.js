@@ -112,29 +112,73 @@ test('copy and comparison', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' },
             assert.equal((await sql`SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'`)[0].n, 0);
         });
 
-        await t.test('a second run follows MongoDB and keeps what the service did', async () => {
+        const marked = async () => (await sql`SELECT to_regclass('copy_finished') IS NOT NULL AS there`)[0].there;
+        const edit = (id, set) => mongo.collection('products').updateOne({ _id: new ObjectId(id) }, { $set: set });
+
+        await t.test('a second run follows MongoDB', async () => {
             await reset();
             assert.equal((await run('copy.js')).code, 0);
             const again = await run('copy.js');
             assert.equal(again.code, 0, again.output);
             assert.equal(await rowCount(), seeded);
 
-            const [kept, changed, gone, removed] = seeds.products;
-            await mongo.collection('products').updateMany({ _id: { $in: [new ObjectId(kept._id), new ObjectId(changed._id)] } }, { $set: { product_name: 'from MongoDB' } });
+            const [changed, removed] = seeds.products;
+            await edit(changed._id, { product_name: 'from MongoDB' });
             await mongo.collection('products').deleteOne({ _id: new ObjectId(removed._id) });
             await mongo.collection('products').insertOne({ code: 'later' });
-            await tables.products.updateById(kept._id, { product_name: 'from the service' });
-            await tables.products.remove(sql`id = ${gone._id}`);
-            const made = await tables.products.insert({ code: 'made by the service' });
-
             const third = await run('copy.js');
             assert.equal(third.code, 0, third.output);
-            assert.equal((await tables.products.findById(kept._id)).product_name, 'from the service');
             assert.equal((await tables.products.findById(changed._id)).product_name, 'from MongoDB');
-            assert.equal(await tables.products.findById(gone._id), null);
             assert.equal(await tables.products.findById(removed._id), null);
-            assert.ok(await tables.products.findById(made._id));
             assert.ok(await tables.products.findOne(sql`code = 'later'`));
+            assert.equal(await marked(), true);
+        });
+
+        for (const [what, use] of Object.entries({
+            changed: (id) => tables.products.updateById(id, { product_name: 'from the service' }),
+            created: () => tables.products.insert({ code: 'made by the service' }),
+            deleted: (id) => tables.products.remove(sql`id = ${id}`)
+        })) {
+            await t.test(`a database in which the service has ${what} a row is refused and stays as it is`, async () => {
+                await reset();
+                assert.equal((await run('copy.js')).code, 0);
+                await use(seeds.products[0]._id);
+                await edit(seeds.products[1]._id, { product_name: 'from MongoDB' });
+                const before = await backend.dump('products');
+                const dry = await run('copy.js', '--dry-run');
+                assert.equal(dry.code, 1, dry.output);
+                assert.equal(await marked(), true, 'a dry run changes nothing');
+                const { code, output } = await run('copy.js');
+                assert.equal(code, 1, output);
+                assert.match(output, /not a plain copy any more[^]*Copy into a new, empty database[^]*Nothing was written/);
+                assert.doesNotMatch(output, /Every document is in Postgres/);
+                assert.deepEqual(await backend.dump('products'), before);
+                assert.equal(await marked(), false);
+            });
+        }
+
+        await t.test('a second copy that fails takes the mark of the first one away', async () => {
+            await reset();
+            assert.equal((await run('copy.js')).code, 0);
+            assert.equal(await marked(), true);
+            await mongo.collection('products').insertOne({ code: 'x', file: new Binary(Buffer.from('a')) });
+            assert.equal((await run('copy.js')).code, 1);
+            assert.equal(await marked(), false);
+            const service = await tryStart();
+            assert.equal(service.healthy, false);
+            assert.match(service.output, /no finished copy of the data/);
+        });
+
+        await t.test('nothing is copied while the service runs', async () => {
+            await reset();
+            assert.equal((await run('copy.js')).code, 0);
+            await sql.begin(async (tx) => {
+                await tx`SELECT pg_advisory_xact_lock(hashtextextended('t4a-portal:service', 0))`;
+                const { code, output } = await run('copy.js');
+                assert.equal(code, 1);
+                assert.match(output, /the service is running on this database/);
+            });
+            assert.equal(await marked(), true);
         });
 
         await t.test('an empty source is a mistake, not a copy', async () => {
@@ -205,6 +249,41 @@ test('copy and comparison', { skip: mongoUrl ? false : 'needs TEST_MONGO_URL' },
             assert.equal(different.code, 1);
             assert.match(different.output, /DIFFERENT {2}export \w+ CSV/);
             assert.match(different.output, /DIFFERENT {2}store \w+ source 1 push/);
+        });
+
+        await t.test('the comparison finds a change in any table, and prints no values', async () => {
+            await reset();
+            assert.equal((await run('copy.js')).code, 0);
+            const same = await run('compare.js');
+            assert.equal(same.code, 0, same.output);
+            for (const name of Object.keys(tables)) {
+                const [row] = await sql`SELECT id, doc FROM ${sql(name)} ORDER BY seq LIMIT 1`;
+                if (!row) continue;
+                await sql`UPDATE ${sql(name)} SET doc = doc || '{"added_field": "private value"}' WHERE id = ${row.id}`;
+            }
+            const pending = seeds.shopify_connections.find((c) => c.status === 'pending');
+            await sql`DELETE FROM shopify_connections WHERE id = ${pending._id}`;
+            const { code, output } = await run('compare.js');
+            assert.equal(code, 1);
+            for (const [collection, docs] of Object.entries(seeds)) {
+                if (docs.length) assert.match(output, new RegExp(`DIFFERENT {2}every document of ${collection} `), collection);
+            }
+            assert.match(output, new RegExp(`${pending._id} is missing`));
+            assert.match(output, /fields added_field/);
+            assert.doesNotMatch(output.split('\n').filter((l) => /every document|fields /.test(l)).join('\n'), /private value/);
+        });
+
+        await t.test('a comparison that runs out of memory says so', async () => {
+            await reset();
+            await mongo.collection('products').insertMany(Array.from({ length: 300 }, (_, i) => ({ code: `big-${i}`, active: true, long_description: `${i} `.repeat(60_000) })));
+            assert.equal((await run('copy.js')).code, 0);
+            const { code, output } = await new Promise((resolve) => {
+                execFile(process.execPath, ['--max-old-space-size=40', path.join(KIT, 'compare.js')], {
+                    env: { PATH: process.env.PATH, MONGO_URI: mongoUrl, MONGO_DB_NAME: backend.name, DATABASE_URL: process.env.DATABASE_URL }, maxBuffer: 1e8
+                }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, output: stdout + stderr }));
+            });
+            assert.ok(code > 0, String(code));
+            assert.match(output, /FAILED: the comparison was ended by .* before it was done/);
         });
     } finally {
         await mongo.dropDatabase();

@@ -7,10 +7,12 @@
  * client, no Shopify. It cannot send anything.
  *
  * Everything happens in one transaction, and every document is read back and compared before it
- * commits. A dry run does the same work and rolls back.
+ * commits. A dry run does the same work and rolls back. A real run first takes away the mark
+ * `copy_finished` of an earlier one, so the service cannot start until this one is done.
  *
- * Safe to run again. What the last run wrote is remembered in `mongo_copy`; a row the service has
- * changed, created or deleted since is left as it is and counted, every other row follows MongoDB.
+ * Can run again as long as the service has not worked on the database. What the last run wrote is
+ * remembered in `mongo_copy`; when a row was changed, created or deleted since, nothing is written
+ * and the counts are shown. Then the copy needs a new, empty database.
  *
  * Documents with missing fields or unusual values are copied and listed by collection and id, never
  * with their values. Exit code 0 only when every document arrived.
@@ -185,7 +187,15 @@ async function copyFromMongo(mongo, { dryRun = false } = {}) {
     const names = (await mongo.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name).filter((n) => !n.startsWith('system.'));
     const ours = Object.keys(tables).map((t) => COLLECTION_OF[t] ?? t);
     const empty = () => collections.every((c) => c.documents === 0);
-    const ok = () => !empty() && collections.every((c) => c.errors.length === 0);
+    const used = () => collections.some((c) => c.changedByService || c.createdByService || c.deletedByService);
+    const ok = () => !empty() && !used() && collections.every((c) => c.errors.length === 0);
+    if (!dryRun) {
+        await sql.begin(async (tx) => {
+            const [{ free }] = await tx`SELECT pg_try_advisory_xact_lock(hashtextextended('t4a-portal:service', 0)) AS free`;
+            if (!free) throw new Error('the service is running on this database.');
+            await tx`DROP TABLE IF EXISTS copy_finished`;
+        }, { waitMs: 0 });
+    }
     try {
         await sql.begin(async (tx) => {
             await withoutTimeLimit(tx);
@@ -197,16 +207,16 @@ async function copyFromMongo(mongo, { dryRun = false } = {}) {
             }
             if (dryRun || !ok()) throw new Rollback();
             // The service only starts on a database that has this table.
-            await tx`CREATE TABLE IF NOT EXISTS copy_finished (finished_at timestamptz NOT NULL DEFAULT now(), documents jsonb NOT NULL)`;
+            await tx`CREATE TABLE copy_finished (finished_at timestamptz NOT NULL DEFAULT now(), documents jsonb NOT NULL)`;
             await tx`INSERT INTO copy_finished (documents) VALUES (${json(Object.fromEntries(collections.map((c) => [c.table, c.documents])))})`;
-        });
+        }, { waitMs: 0 });
     } catch (error) {
         if (!(error instanceof Rollback)) throw error;
     }
-    return { ok: ok(), empty: empty(), collections, ignored: names.filter((n) => !ours.includes(n)).sort() };
+    return { ok: ok(), empty: empty(), used: used(), collections, ignored: names.filter((n) => !ours.includes(n)).sort() };
 }
 
-function print({ ok, empty, collections, ignored }, dryRun) {
+function print({ ok, empty, used, collections, ignored }, dryRun) {
     console.table(Object.fromEntries(collections.map((c) => [c.collection, {
         documents: c.documents, rows: c.rows, new: c.inserted, updated: c.updated, removed: c.removed,
         'changed by the service': c.changedByService, 'created by it': c.createdByService, 'deleted by it': c.deletedByService
@@ -220,6 +230,10 @@ function print({ ok, empty, collections, ignored }, dryRun) {
     }
     if (ignored.length) console.log(`Not copied, they do not belong to this service: ${ignored.join(', ')}`);
     if (empty) console.log('ERROR  The MongoDB database has none of this service\'s data. Check MONGO_URI and MONGO_DB_NAME.');
+    if (used) {
+        console.log('ERROR  This database is not a plain copy any more: rows were changed, created or deleted in it (see the last three columns).');
+        if (!dryRun) console.log('       Copy into a new, empty database.');
+    }
     if (ok) console.log(dryRun ? 'Dry run: every document can be copied. Nothing was written.' : 'Every document is in Postgres.');
     else console.log('Nothing was written.');
 }
@@ -244,7 +258,7 @@ async function main() {
     }
 }
 
-module.exports = { copyFromMongo };
+module.exports = { copyFromMongo, plain, COLLECTION_OF };
 
 if (require.main === module) {
     main().then((code) => { process.exitCode = code; }, (error) => {

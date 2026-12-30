@@ -32,7 +32,7 @@ in the same change. Deployment, env-file loading and the Docker run are in `depl
 | Variable | Required | Default | What breaks without it |
 |---|---|---|---|
 | `PRODUCTS_DOWNLOAD_SCHEDULE` | No | unset (off) | Without a 5-field cron the PNV refresh (sync, categorization, Shopify push) never runs by itself. Only the webhook triggers work. |
-| `EXTERNAL_SCHEDULER` | No | on | `off` stops the Own Source feed ticker. Set it on all but one instance when scaling out. |
+| `EXTERNAL_SCHEDULER` | No | on | `off` stops the Own Source feed ticker. The service runs as one instance per database; a second one waits. |
 
 ## PNV and Metakocka
 
