@@ -10,6 +10,8 @@ const COLLECTIONS = [
     'ai_categorization_runs', 'aiAnalytics', 'activity_log', 'partner_activity', 'partner_notes', 'pnv_sync_runs',
     'scheduler_state', 'shopify_app_registrations', 'shopify_connections', 'shopify_product_map', 'shopify_sync_jobs'
 ];
+/** Working notes of a push; empty again after every complete run, so no scenario records them. */
+const UNFINISHED = 'shopify_unfinished_products';
 const name = `t4a8_${process.pid}_${randomBytes(3).toString('hex')}`;
 
 function onPostgres() {
@@ -34,7 +36,7 @@ function onPostgres() {
         seed: (collection, docs) => tableOf(collection).insertMany(docs),
         update: (collection, id, fields) => tableOf(collection).updateById(id, fields),
         dump: (collection) => tableOf(collection).find(),
-        clear: () => db.sql`TRUNCATE ${db.sql(COLLECTIONS.map((c) => tableOf(c).name))}`,
+        clear: () => db.sql`TRUNCATE ${db.sql([...COLLECTIONS.map((c) => tableOf(c).name), UNFINISHED])}`,
         async stop() {
             await db.close();
             await admin(`DROP DATABASE ${name} WITH (FORCE)`);
@@ -69,7 +71,7 @@ function onMongo() {
         },
         update: (collection, _id, fields) => database.collection(collection).updateOne({ _id }, { $set: fields }),
         dump: (collection) => database.collection(collection).find({}).sort({ $natural: 1 }).toArray(),
-        async clear() { for (const c of COLLECTIONS) await database.collection(c).deleteMany({}); },
+        async clear() { for (const c of [...COLLECTIONS, UNFINISHED]) await database.collection(c).deleteMany({}); },
         async stop() {
             await database.collection('products').db.dropDatabase();
             await database.close();

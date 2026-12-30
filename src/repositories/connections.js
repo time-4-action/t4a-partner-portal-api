@@ -91,6 +91,9 @@ const withShop = (shopDomain, run) => onSeveral(async (tx) => {
     });
 });
 
+/** Writes a renewed token pair, unless the row no longer has one of the pairs it takes over from. */
+const replaceTokens = (id, replaced, fields) => table.updateCount(sql`${own(id)} AND doc ->> 'refreshTokenEnc' = ANY(${replaced}::text[])`, fields);
+
 const remove = async (id) => (await table.remove(own(id))).length > 0;
 
 /**
@@ -127,5 +130,5 @@ const summariseByOwner = (subs) => retryRead(() => sql`
 module.exports = {
     findById: table.findById, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop,
     listByOwner, listSyncable, listSyncableByFeed, insert: table.insert, update: table.updateById, savePending, withShop,
-    takePending, remove, unlinkFeed, ...apiKeysOf(table), summariseByOwner
+    takePending, replaceTokens, remove, unlinkFeed, ...apiKeysOf(table), summariseByOwner
 };

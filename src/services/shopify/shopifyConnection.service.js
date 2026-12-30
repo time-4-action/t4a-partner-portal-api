@@ -695,21 +695,25 @@ async function updateConnectionConfig(id, patch, { email } = {}) {
     return toPublic(updated);
 }
 
+/** The fields of a renewed token pair, as a connection stores them. */
+const tokenFields = ({ accessToken, refreshToken, expiresIn, refreshTokenExpiresIn }) => ({
+    accessTokenEnc: encryptToken(accessToken),
+    refreshTokenEnc: refreshToken ? encryptToken(refreshToken) : null,
+    tokenExpiresAt: expiryDate(expiresIn),
+    refreshTokenExpiresAt: expiryDate(refreshTokenExpiresIn)
+});
+
 /**
- * Persists a renewed token set after a refresh. Obtaining a new expiring token retires the
- * previous one, so this must overwrite both the access and refresh tokens atomically.
+ * Stores a renewed token pair ({@link tokenFields}). Obtaining a new token retires the previous one,
+ * so both are written together. Does nothing when the row no longer has a pair this one replaced: the
+ * store was connected again in the meantime.
  * @param {string} id
- * @param {{ accessToken:string, refreshToken:string, expiresIn:number, refreshTokenExpiresIn:number }} tokens
+ * @param {string[]} replaced - encrypted refresh tokens this pair takes over from
+ * @param {Object} fields
  */
-async function updateTokens(id, { accessToken, refreshToken, expiresIn, refreshTokenExpiresIn }) {
+async function updateTokens(id, replaced, fields) {
     if (!isValidId(id)) return;
-    await connections.update(id, {
-        accessTokenEnc: encryptToken(accessToken),
-        refreshTokenEnc: refreshToken ? encryptToken(refreshToken) : null,
-        tokenExpiresAt: expiryDate(expiresIn),
-        refreshTokenExpiresAt: expiryDate(refreshTokenExpiresIn),
-        updatedAt: new Date()
-    });
+    await connections.replaceTokens(id, replaced, { ...fields, updatedAt: new Date() });
 }
 
 /**
@@ -810,6 +814,7 @@ module.exports = {
     listActiveSyncable,
     updateConnectionConfig,
     listConnectionsForFeed,
+    tokenFields,
     updateTokens,
     updateLastSync,
     setStatus,

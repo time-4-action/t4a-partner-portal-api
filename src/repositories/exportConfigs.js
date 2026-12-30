@@ -44,25 +44,25 @@ const backfillOwners = () => table.updateCount(sql`NOT doc ? 'owner'`, { owner: 
 
 /** @returns {Promise<'added'|'duplicate'|'missing'>} */
 async function addAccess(id, entry) {
-    const { count } = await sql`
+    const { count } = await sql.begin((tx) => tx`
         UPDATE export_configs SET doc = doc_push(doc, 'accessList', ${json(entry)})
-        WHERE ${own(id)} AND NOT coalesce(${sharedWith({ email: entry.email })}, false)`;
+        WHERE ${own(id)} AND NOT coalesce(${sharedWith({ email: entry.email })}, false)`);
     if (count) return 'added';
     return await table.findById(id) ? 'duplicate' : 'missing';
 }
 
 /** @returns {Promise<boolean>} whether the configuration exists */
 async function removeAccess(id, email) {
-    const { count } = await sql`UPDATE export_configs SET doc = doc_pull(doc, 'accessList', ${json({ email })}) WHERE ${own(id)}`;
+    const { count } = await sql.begin((tx) => tx`UPDATE export_configs SET doc = doc_pull(doc, 'accessList', ${json({ email })}) WHERE ${own(id)}`);
     return count > 0;
 }
 
 /** Access is granted by e-mail; the first sign-in fills in who that is. */
 const claimAccess = async (id, email, sub) => {
     const unclaimed = { email, sub: null };
-    await sql`
+    await sql.begin((tx) => tx`
         UPDATE export_configs SET doc = doc_set_element(doc, 'accessList', ${json(unclaimed)}, ${json({ sub })})
-        WHERE ${own(id)} AND ${sharedWith(unclaimed)}`;
+        WHERE ${own(id)} AND ${sharedWith(unclaimed)}`);
 };
 
 /* ── Partner admin ── */

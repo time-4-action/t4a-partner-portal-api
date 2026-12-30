@@ -27,7 +27,7 @@ const remove = async (feedId) => (await table.remove(sql`feed_id = ${feedId}`)).
 
 /** Locks the feed that is due longest and returns it. No feed goes to two callers. */
 async function claimDue(now, lockedUntil, runningBy) {
-    const [row] = await sql`
+    const [row] = await sql.begin((tx) => tx`
         UPDATE own_sources SET doc = ${withFields(sql`doc`, { lockedUntil, runningBy })}
         WHERE id = (
             SELECT id FROM own_sources
@@ -35,7 +35,7 @@ async function claimDue(now, lockedUntil, runningBy) {
                 AND (locked_until IS NULL OR locked_until <= ${now})
             ORDER BY next_run_at, seq LIMIT 1 FOR UPDATE SKIP LOCKED
         )
-        RETURNING id, doc`;
+        RETURNING id, doc`);
     return row ? { _id: row.id, ...table.read(row.doc) } : null;
 }
 

@@ -8,9 +8,9 @@ const find = (id) => table.findOne(sql`id = ${id}`);
 
 /** Changes the given fields; creates the row when there is none, with `defaults` only then. */
 const save = async (id, fields, defaults) => {
-    await sql`
+    await sql.begin((tx) => tx`
         INSERT INTO scheduler_state AS s (id, doc) VALUES (${id}, ${json({ ...defaults, ...fields })})
-        ON CONFLICT (id) DO UPDATE SET doc = ${withFields(sql`s.doc`, fields)}`;
+        ON CONFLICT (id) DO UPDATE SET doc = ${withFields(sql`s.doc`, fields)}`);
 };
 const update = (id, fields) => table.updateCount(sql`id = ${id}`, fields);
 
@@ -31,7 +31,7 @@ const claimNow = (id, now, lockedUntil, runningBy) => take(sql`id = ${id}`, now,
 
 /** Creates the row with these fields unless it exists. */
 const ensure = async (id, defaults) => {
-    await sql`INSERT INTO scheduler_state (id, doc) VALUES (${id}, ${json(defaults)}) ON CONFLICT (id) DO NOTHING`;
+    await sql.begin((tx) => tx`INSERT INTO scheduler_state (id, doc) VALUES (${id}, ${json(defaults)}) ON CONFLICT (id) DO NOTHING`);
 };
 
 module.exports = { find, save, update, releaseLock, claimDue, claimNow, ensure };

@@ -174,8 +174,20 @@ async function deleteBySkus(connectionId, skus) {
     return productMap.removeBySkus(connectionId, skus);
 }
 
+/**
+ * Listings a run is creating, written down before it starts and cleared when they are complete. What is
+ * left belongs to a run that was lost in between.
+ * @returns {Promise<Array<{ scopeId:string|null, parentCode:string, isNew:boolean, variants:Array<{ sku:string, compareAt?:string|null }> }>>}
+ */
+const getUnfinished = (connectionId) => productMap.listUnfinished(connectionId);
+const saveUnfinished = (connectionId, scopeId, products) => productMap.saveUnfinished(connectionId, scopeId, products);
+const clearUnfinished = (connectionId, scopeId, parentCodes) => productMap.removeUnfinished(connectionId, scopeId, parentCodes);
+
 module.exports = {
     getMapBySku,
+    getUnfinished,
+    saveUnfinished,
+    clearUnfinished,
     bulkUpsertMatches,
     bulkSetState,
     bulkSetHashes,

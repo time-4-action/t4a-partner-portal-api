@@ -61,4 +61,7 @@ async function close() {
     db = undefined;
 }
 
-module.exports = { isDatabaseFailure: () => false, connect, prepare, ping, close, collection, oid };
+/** The driver itself waits for a database that is away. */
+const keepTrying = (run) => run();
+
+module.exports = { isDatabaseFailure: () => false, keepTrying, connect, prepare, ping, close, collection, oid };

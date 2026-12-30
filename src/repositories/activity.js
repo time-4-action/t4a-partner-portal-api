@@ -14,12 +14,12 @@ const ofPartners = (subs) => (subs.length ? sql`owner_sub = ANY(${subs}::text[])
 async function touch(ownerSub, email, gapMs) {
     const now = new Date();
     const idleSince = new Date(now - gapMs);
-    const [{ isLogin }] = await sql`
+    const [{ isLogin }] = await sql.begin((tx) => tx`
         INSERT INTO partner_activity AS p (id, doc) VALUES (${newId()}, ${json({ ownerSub, email, lastActiveAt: now, loginCount: 1 })})
         ON CONFLICT (owner_sub) DO UPDATE SET doc = p.doc || ${json({ email, lastActiveAt: now })}
             || CASE WHEN p.last_active_at IS NULL OR p.last_active_at < ${idleSince}
                THEN jsonb_build_object('loginCount', coalesce((p.doc ->> 'loginCount')::numeric, 0) + 1) ELSE '{}' END
-        RETURNING old.last_active_at IS NULL OR old.last_active_at < ${idleSince} AS "isLogin"`;
+        RETURNING old.last_active_at IS NULL OR old.last_active_at < ${idleSince} AS "isLogin"`);
     return isLogin;
 }
 

@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { CronExpressionParser } = require('cron-parser');
-const { schedulerState, pnvRuns } = require('../../repositories');
+const { database, schedulerState, pnvRuns } = require('../../repositories');
 const { runPnvProductSync } = require('./pnvProductsSync.service');
 const { identifyProductCategories } = require('../ai/categoryIdentification.service');
 const { getAiEnabledExports } = require('../../services/exports.service');
@@ -118,7 +118,8 @@ async function heartbeat(nowMs) {
 /** Records the run outcome, advances `nextRunAt` from NOW (no burst catch-up), frees the lock. */
 async function finishSlot(schedule, { result, error = null, stats = null, startedAt }) {
     const now = new Date();
-    await schedulerState.update(STATE_ID, {
+    // Until this is stored the slot stays locked, so it is worth waiting for the database.
+    await database.keepTrying(() => schedulerState.update(STATE_ID, {
         nextRunAt: nextRunAfter(schedule, now),
         lockedUntil: null,
         runningBy: null,
@@ -128,12 +129,12 @@ async function finishSlot(schedule, { result, error = null, stats = null, starte
         lastError: error,
         lastStats: stats,
         updatedAt: now
-    });
+    }));
 }
 
 /**
  * The full scheduled catalogue refresh: PNV sync → AI categorization → Shopify push.
- * AI/Shopify failures are logged but never fail the run — the catalogue itself synced.
+ * AI/Shopify failures are logged but never fail the run — the catalogue itself synced. A failing database does.
  */
 async function runScheduledRefresh() {
     const startedMs = Date.now();
@@ -165,12 +166,15 @@ async function runScheduledRefresh() {
                 aiTotalCategorized += r.productsCategorized || 0;
                 console.log(`[pnv-scheduler] [2/3]   "${label}": ${r.productsCategorized}/${r.productsFound} categorized in ${secsSince(expMs)}s`);
             } catch (err) {
+                if (database.isDatabaseFailure(err)) throw err;
                 aiRuns.push({ exportId: id, error: err.message });
                 console.error(`[pnv-scheduler] [2/3]   "${label}" FAILED:`, err.message);
             }
         }
         console.log(`[pnv-scheduler] [2/3] AI categorization done in ${secsSince(aiMs)}s — ${aiTotalCategorized} product(s) categorized across ${aiExports.length} set(s)`);
     } catch (err) {
+        // Pushed without their categories, new listings would keep the wrong tags.
+        if (database.isDatabaseFailure(err)) throw err;
         console.error('[pnv-scheduler] [2/3] could not list AI-enabled category sets:', err.message);
     }
 
@@ -298,7 +302,7 @@ async function claimManualSlot(nowMs) {
 /** Records a manual run's outcome and frees the lock — WITHOUT advancing `nextRunAt` (a manual run must not disturb the cron cadence). */
 async function finishManual({ result, error = null, stats = null, startedAt }) {
     const now = new Date();
-    await schedulerState.update(STATE_ID, {
+    await database.keepTrying(() => schedulerState.update(STATE_ID, {
         lockedUntil: null,
         runningBy: null,
         lastFinishedAt: now,
@@ -307,7 +311,7 @@ async function finishManual({ result, error = null, stats = null, startedAt }) {
         lastError: error,
         lastStats: stats,
         updatedAt: now
-    });
+    }));
 }
 
 /**

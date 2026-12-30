@@ -1,5 +1,5 @@
 const Anthropic = require('@anthropic-ai/sdk');
-const { aiRuns, categories, products, externalProducts } = require('../../repositories');
+const { database, aiRuns, categories, products, externalProducts } = require('../../repositories');
 const { logAiUsage } = require('./analytics.service');
 
 const API_KEY = process.env.ANTHROPIC_API_KEY;
@@ -359,7 +359,7 @@ async function identifyFeedProductCategories(feedId, exportId) {
 
 /**
  * Wrapper used by the Shopify push: brings a feed's categories up to date before its tags are
- * resolved. NEVER throws — a categorization problem must not abort the sync (stock and prices
+ * resolved. Throws only when the database fails — a categorization problem must not abort the sync (stock and prices
  * still need to go out, and the push falls back to the feed's own tags). It always REPORTS,
  * though: the returned `error` is recorded on the sync run, because a silent failure here looks
  * exactly like "the sync worked but my tags never updated".
@@ -370,6 +370,8 @@ async function ensureFeedCategorized(feedId, exportId) {
     try {
         return await identifyFeedProductCategories(feedId, exportId);
     } catch (e) {
+        // Going on without the categories would create listings with the wrong tags for good.
+        if (database.isDatabaseFailure(e)) throw e;
         console.error(`[ai] categorization failed for feed ${feedId}:`, e.message);
         return { feedId, exportId, productsFound: 0, productsCategorized: 0, error: e.message };
     }
@@ -388,6 +390,7 @@ async function getCategoryNameForProductCode(productCode, exportId) {
 
         return categoryInfo ? categoryInfo.categoryName : null;
     } catch (error) {
+        if (database.isDatabaseFailure(error)) throw error;
         console.error(`Could not get category for product code "${productCode}" and exportId "${exportId}": ${error.message}`);
         return null;
     }

@@ -3,8 +3,8 @@
  * (`shopify_product_map`), one row per connection and SKU.
  */
 const { sql, lock, withoutTimeLimit, retryRead } = require('../db');
-const { texts } = require('../db/table');
-const { shopify_product_map: table } = require('../db/tables');
+const { json, texts } = require('../db/table');
+const { shopify_product_map: table, shopify_unfinished_products: unfinished } = require('../db/tables');
 
 const idOf = (connectionId) => String(connectionId).toLowerCase();
 const of = (connectionId) => sql`connection_id = ${idOf(connectionId)}`;
@@ -58,6 +58,24 @@ const removeBySkus = async (connectionId, skus) => (await write(connectionId, (t
     sql`${of(connectionId)} AND sku = ANY(${texts(skus)})`, tx
 ))).length;
 
-const removeByConnection = (connectionId) => write(connectionId, (tx) => table.remove(of(connectionId), tx));
+/* ── Listings that are being created ── */
 
-module.exports = { list, listByState, listByShopifyProducts, upsertMany, updateMany, updateBySkus, updateByParents, countByState, removeBySkus, removeByConnection };
+const unfinishedOf = (connectionId, scopeId, parentCodes) => sql`${of(connectionId)}
+    AND doc -> 'scopeId' = ${json(scopeId)} AND doc ->> 'parentCode' = ANY(${texts(parentCodes)})`;
+
+const listUnfinished = (connectionId) => unfinished.find(of(connectionId));
+const removeUnfinished = (connectionId, scopeId, parentCodes) => write(connectionId, (tx) => unfinished.remove(unfinishedOf(connectionId, scopeId, parentCodes), tx));
+const saveUnfinished = (connectionId, scopeId, products) => write(connectionId, async (tx) => {
+    await unfinished.remove(unfinishedOf(connectionId, scopeId, products.map((p) => p.parentCode)), tx);
+    await unfinished.insertMany(products.map((p) => ({ ...p, scopeId, connectionId: idOf(connectionId) })), tx);
+});
+
+const removeByConnection = (connectionId) => write(connectionId, async (tx) => {
+    await unfinished.remove(of(connectionId), tx);
+    return table.remove(of(connectionId), tx);
+});
+
+module.exports = {
+    list, listByState, listByShopifyProducts, upsertMany, updateMany, updateBySkus, updateByParents, countByState, removeBySkus, removeByConnection,
+    listUnfinished, saveUnfinished, removeUnfinished
+};

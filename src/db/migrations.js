@@ -137,6 +137,8 @@ ${table('shopify_product_map',
 CREATE INDEX shopify_product_map_sku_idx ON shopify_product_map (connection_id, sku, seq);
 CREATE INDEX shopify_product_map_parent_idx ON shopify_product_map (connection_id, parent_code);
 CREATE INDEX shopify_product_map_product_idx ON shopify_product_map (connection_id, shopify_product_id);
+${table('shopify_unfinished_products', TEXT('connection_id', "-> 'connectionId'"))}
+CREATE INDEX shopify_unfinished_products_connection_idx ON shopify_unfinished_products (connection_id);
 ${table('shopify_sync_jobs',
         TEXT('connection_id', "-> 'connectionId'"), TEXT('status', "-> 'status'"), TIME('started_at', "-> 'startedAt'"))}
 CREATE INDEX shopify_sync_jobs_connection_idx ON shopify_sync_jobs (connection_id, started_at DESC NULLS LAST);

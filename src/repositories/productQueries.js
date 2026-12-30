@@ -17,9 +17,9 @@ const byName = () => sql`product_name NULLS FIRST, seq`;
  */
 async function replaceAiCategory(table, id, exportId, category, where = sql`true`) {
     const without = sql`doc_pull(doc, 'ai_categories', ${json({ exportId })})`;
-    const [row] = await sql`
+    const [row] = await sql.begin((tx) => tx`
         UPDATE ${sql(table.name)} SET doc = ${category ? sql`doc_push(${without}, 'ai_categories', ${json(category)})` : without}
-        WHERE id = ${String(id).toLowerCase()} AND ${where} RETURNING id, doc_pick(doc, ${['code', 'ai_categories']}::text[]) AS doc`;
+        WHERE id = ${String(id).toLowerCase()} AND ${where} RETURNING id, doc_pick(doc, ${['code', 'ai_categories']}::text[]) AS doc`);
     return row ? { _id: row.id, ...table.read(row.doc) } : null;
 }
 

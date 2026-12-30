@@ -34,6 +34,9 @@ function defineTable(name, dates = []) {
     const read = reader(dates);
     const decode = (row) => ({ _id: row.id, ...read(row.doc) });
 
+    /** A write of its own is a transaction, so it can wait for the database and is stored once. */
+    const write = (db, run) => (db === sql ? sql.begin(run) : run(db));
+
     const table = {
         name,
         read,
@@ -56,7 +59,7 @@ function defineTable(name, dates = []) {
 
         /** @returns {Promise<Object>} the document with its new id */
         async insert({ _id = newId(), ...doc }, { db = sql } = {}) {
-            await db`INSERT INTO ${sql(name)} (id, doc) VALUES (${_id}, ${json(doc)})`;
+            await write(db, (tx) => tx`INSERT INTO ${sql(name)} (id, doc) VALUES (${_id}, ${json(doc)})`);
             return { ...doc, _id };
         },
 
@@ -64,16 +67,16 @@ function defineTable(name, dates = []) {
         async insertMany(docs, { db = sql } = {}) {
             for (let i = 0; i < docs.length; i += CHUNK) {
                 const rows = docs.slice(i, i + CHUNK).map(({ _id = newId(), ...doc }) => ({ id: _id, doc }));
-                await db`
+                await write(db, (tx) => tx`
                     INSERT INTO ${sql(name)} (id, doc)
-                    SELECT e->>'id', e->'doc' FROM jsonb_array_elements(${json(rows)}) WITH ORDINALITY AS t(e, n) ORDER BY n`;
+                    SELECT e->>'id', e->'doc' FROM jsonb_array_elements(${json(rows)}) WITH ORDINALITY AS t(e, n) ORDER BY n`);
             }
             return docs.length;
         },
 
         /** Changes every matching row. `fields` may use dotted names. @returns {Promise<Object[]>} the changed documents */
         async update(where, fields, { db = sql } = {}) {
-            const rows = await db`UPDATE ${sql(name)} SET doc = ${withFields(sql`doc`, fields)} WHERE ${where} RETURNING id, doc`;
+            const rows = await write(db, (tx) => tx`UPDATE ${sql(name)} SET doc = ${withFields(sql`doc`, fields)} WHERE ${where} RETURNING id, doc`);
             return rows.map(decode);
         },
 
@@ -85,13 +88,13 @@ function defineTable(name, dates = []) {
 
         /** Like `update` for many rows, without reading them back. @returns {Promise<number>} rows changed */
         async updateCount(where, fields, { db = sql } = {}) {
-            const { count } = await db`UPDATE ${sql(name)} SET doc = ${withFields(sql`doc`, fields)} WHERE ${where}`;
+            const { count } = await write(db, (tx) => tx`UPDATE ${sql(name)} SET doc = ${withFields(sql`doc`, fields)} WHERE ${where}`);
             return count;
         },
 
         /** @returns {Promise<string[]>} ids of the deleted rows */
         async remove(where, { db = sql } = {}) {
-            const rows = await db`DELETE FROM ${sql(name)} WHERE ${where} RETURNING id`;
+            const rows = await write(db, (tx) => tx`DELETE FROM ${sql(name)} WHERE ${where} RETURNING id`);
             return rows.map((r) => r.id);
         },
 
@@ -116,7 +119,7 @@ function defineTable(name, dates = []) {
             let updated = 0;
             for (let i = 0; i < all.length; i += CHUNK) {
                 const chunk = all.slice(i, i + CHUNK);
-                await sql.begin(async (tx) => {
+                const { fresh, known } = await sql.begin(async (tx) => {
                     if (!timeLimit) await withoutTimeLimit(tx);
                     await lock(tx, subject);
                     const keys = chunk.map((c) => c.key).filter((k) => k !== null);
@@ -126,16 +129,17 @@ function defineTable(name, dates = []) {
                         ORDER BY ${sql(column)}, seq`;
                     const idOf = new Map(stored.map((r) => [r.key, r.id]));
                     const changes = chunk.filter((c) => idOf.has(c.key)).map((c) => ({ id: idOf.get(c.key), doc: c.set }));
-                    const fresh = insert ? chunk.filter((c) => !idOf.has(c.key)) : [];
+                    const unknown = insert ? chunk.filter((c) => !idOf.has(c.key)) : [];
                     if (changes.length) {
                         await tx`
                             UPDATE ${sql(name)} AS t SET doc = t.doc || (e->'doc')
                             FROM jsonb_array_elements(${json(changes)}) AS e WHERE t.id = e->>'id'`;
                     }
-                    await table.insertMany(fresh.map((c) => ({ ...c.defaults, ...c.set })), { db: tx });
-                    created += fresh.length;
-                    updated += chunk.reduce((n, c) => n + (idOf.has(c.key) ? c.times : insert ? c.times - 1 : 0), 0);
+                    await table.insertMany(unknown.map((c) => ({ ...c.defaults, ...c.set })), { db: tx });
+                    return { fresh: unknown.length, known: chunk.reduce((n, c) => n + (idOf.has(c.key) ? c.times : insert ? c.times - 1 : 0), 0) };
                 });
+                created += fresh;
+                updated += known;
             }
             return { created, updated };
         }

@@ -22,6 +22,7 @@ const tables = [
     defineTable('shopify_app_registrations', ['createdAt']),
     defineTable('shopify_connections', ['tokenExpiresAt', 'refreshTokenExpiresAt', 'installedAt', 'lastSyncAt', 'createdAt', 'updatedAt', 'lastUsedAt', 'revokedAt']),
     defineTable('shopify_product_map', ['createdAt', 'updatedAt', 'matchedAt', 'lastPushedAt', 'deletedInStoreAt']),
+    defineTable('shopify_unfinished_products'),
     defineTable('shopify_sync_jobs', ['startedAt', 'finishedAt', 'createdAt', 'updatedAt', 'nextAttemptAt'])
 ];
 

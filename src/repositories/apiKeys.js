@@ -6,16 +6,16 @@ const { json } = require('../db/table');
 const apiKeysOf = (table) => ({
     /** @returns {Promise<boolean>} whether the owner exists */
     async addApiKey(id, key) {
-        const { count } = await sql`
-            UPDATE ${sql(table.name)} SET doc = doc_push(doc, 'apiKeys', ${json(key)}) WHERE id = ${String(id).toLowerCase()}`;
+        const { count } = await sql.begin((tx) => tx`
+            UPDATE ${sql(table.name)} SET doc = doc_push(doc, 'apiKeys', ${json(key)}) WHERE id = ${String(id).toLowerCase()}`);
         return count > 0;
     },
 
     /** @returns {Promise<boolean>} whether the key exists */
     async updateApiKey(id, keyId, fields) {
-        const { count } = await sql`
+        const { count } = await sql.begin((tx) => tx`
             UPDATE ${sql(table.name)} SET doc = doc_set_element(doc, 'apiKeys', ${json({ keyId })}, ${json(fields)})
-            WHERE id = ${String(id).toLowerCase()} AND doc -> 'apiKeys' @> ${json([{ keyId }])}`;
+            WHERE id = ${String(id).toLowerCase()} AND doc -> 'apiKeys' @> ${json([{ keyId }])}`);
         return count > 0;
     },
 

@@ -14,6 +14,7 @@ if (process.env.NODE_ENV === 'development') {
 console.log(`App Started (${process.env.NODE_ENV})`);
 
 const { app } = require('./src/app');
+const { takeInstanceLock } = require('./src/db/instanceLock');
 const { database, exportConfigs, appRegistrations } = require('./src/repositories');
 const externalScheduler = require('./src/services/external/externalScheduler.service');
 const pnvScheduler = require('./src/services/pnv/pnvScheduler.service');
@@ -26,6 +27,7 @@ const PORT = process.env.PORT || 3000;
 const startServer = async () => {
 
   await database.assertHasData();
+  await takeInstanceLock();
   await database.migrate();
   await exportConfigs.backfillOwners();
 

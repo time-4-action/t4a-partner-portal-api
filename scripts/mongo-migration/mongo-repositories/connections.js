@@ -72,6 +72,8 @@ async function removeMany(rowIds) {
 /** Reads the shop's rows and lets `run` change them. MongoDB does not keep others out meanwhile. */
 const withShop = async (shopDomain, run) => run(await listByShop(shopDomain), { insert, update, claimPending, mergePending, markUninstalled, removeMany });
 
+const replaceTokens = (id, replaced, fields) => col().updateOne({ _id: oid(id), refreshTokenEnc: { $in: replaced } }, { $set: fields });
+
 async function remove(id) {
     const res = await col().deleteOne({ _id: oid(id) });
     return res.deletedCount > 0;
@@ -115,6 +117,6 @@ const summariseByOwner = (subs) => col().aggregate([
 
 module.exports = {
     findById, findPending, listByShop, listPendingBefore, findLatestByOwner, findLatestActiveByShop, listByOwner,
-    listSyncable, listSyncableByFeed, insert, update, savePending, withShop, takePending, remove,
+    listSyncable, listSyncableByFeed, insert, update, savePending, withShop, takePending, replaceTokens, remove,
     unlinkFeed, addApiKey, updateApiKey, findByActiveKeyHash, summariseByOwner
 };

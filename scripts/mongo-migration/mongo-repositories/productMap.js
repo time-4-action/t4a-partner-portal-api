@@ -58,6 +58,21 @@ async function removeBySkus(connectionId, skus) {
     return res.deletedCount || 0;
 }
 
-const removeByConnection = (connectionId) => col().deleteMany({ connectionId: oid(connectionId) });
+/* The old service had no such list; it is here so the present code runs on MongoDB in the tests. */
+const unfinished = () => collection('shopify_unfinished_products');
+const listUnfinished = (connectionId) => unfinished().find({ connectionId: oid(connectionId) }).toArray();
+const removeUnfinished = (connectionId, scopeId, parentCodes) => unfinished().deleteMany({ connectionId: oid(connectionId), scopeId, parentCode: { $in: parentCodes } });
+async function saveUnfinished(connectionId, scopeId, products) {
+    await removeUnfinished(connectionId, scopeId, products.map((p) => p.parentCode));
+    await unfinished().insertMany(products.map((p) => ({ ...p, scopeId, connectionId: oid(connectionId) })));
+}
 
-module.exports = { list, listByState, listByShopifyProducts, upsertMany, updateMany, updateBySkus, updateByParents, countByState, removeBySkus, removeByConnection };
+const removeByConnection = async (connectionId) => {
+    await unfinished().deleteMany({ connectionId: oid(connectionId) });
+    return col().deleteMany({ connectionId: oid(connectionId) });
+};
+
+module.exports = {
+    list, listByState, listByShopifyProducts, upsertMany, updateMany, updateBySkus, updateByParents, countByState, removeBySkus, removeByConnection,
+    listUnfinished, saveUnfinished, removeUnfinished
+};

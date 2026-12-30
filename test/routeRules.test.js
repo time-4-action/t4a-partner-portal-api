@@ -34,6 +34,7 @@ before(async () => {
     process.env.AUTH0_ISSUER_BASE_URL = issuer;
     process.env.AUTH0_AUDIENCE = 'test-api';
     process.env.DATABASE_URL = 'postgres://127.0.0.1:1/none';
+    process.env.DATABASE_WAIT_MS = '0';
     process.env.ANTHROPIC_API_KEY = 'test'; // only read while the modules load; nothing here reaches a real service
     const app = express();
     app.use(express.json());
