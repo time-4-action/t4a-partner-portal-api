@@ -121,6 +121,7 @@ async function reset() {
     Object.assign(fakes.world, {
         picturesLater: true,
         refuse: null,
+        refuseDeleted: true,
         ai: ({ messages }) => ({ results: codesIn(messages).map((code) => ({ code, catId: ID.catFoil })) }),
         before: async (method, url) => { if (/myshopify\.com/.test(url)) await step(`${method} ${url.replace(/^https:\/\/[^/]+\/admin\//, '')}`); }
     });

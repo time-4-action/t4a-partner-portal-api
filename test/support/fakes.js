@@ -68,6 +68,11 @@ class Store {
 
     run(op, v) {
         const ok = { userErrors: [] };
+        const items = v.input?.quantities?.map((q) => q.inventoryItemId) ?? (v.inventoryItemId ? [v.inventoryItemId] : []);
+        if (world.refuseDeleted && ['InventorySet', 'InventoryActivate', 'InventoryBulkToggleActivation'].includes(op)) {
+            const known = new Set([...this.products.values()].flatMap((p) => p.variants.map((x) => x.inventoryItem?.id)));
+            if (items.some((id) => !known.has(id))) return { [`${op[0].toLowerCase()}${op.slice(1)}`.replace(/^inventorySet$/, 'inventorySetQuantities')]: { userErrors: [{ message: 'The product could not be found.' }] } };
+        }
         const nodes = () => ({ nodes: v.ids.map((id) => this.node(id)) });
         switch (op) {
             case 'Locations': return { locations: { edges: LOCATIONS.map((node) => ({ node })) } };
@@ -140,6 +145,7 @@ const world = { stock: [], pricelists: {}, csv: '', feeds: {}, ai: null, tokens:
  *   renewals             { shop: refresh token }, the only one Shopify still accepts for the shop
  *   picturesLater        a created product gets its pictures only from the picture step
  *   refuse(input)        Shopify does not create this product
+ *   refuseDeleted        no stock for the items of deleted products
  */
 
 function reset() {
