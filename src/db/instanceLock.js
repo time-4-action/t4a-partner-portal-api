@@ -12,6 +12,8 @@ const { isConnectionLost, sleep } = require('./index');
 const NAME = `t4a-portal ${randomBytes(6).toString('hex')}`;
 /** After an outage the service that had the lock gets this much time to take it again before a waiting one tries. */
 const HEAD_START_MS = 5_000;
+/** A waiting service that got the lock lets the one before end first, so the two never work at the same time. */
+const HANDOVER_MS = 5_000;
 
 let client;
 let held = false;
@@ -61,7 +63,12 @@ async function takeInstanceLock() {
                 await sleep(HEAD_START_MS);
                 if (outage) continue;
             }
-            if (await tryLock()) return;
+            if (await tryLock()) {
+                // The one before may only have lost this connection. It tries for two seconds and then ends.
+                if (waiting) await sleep(HANDOVER_MS);
+                if (held) return;
+                continue;
+            }
             if (!waiting) console.log('[db] another instance of the service is running on this database; waiting until it stops.');
             waiting = true;
         } catch (error) {

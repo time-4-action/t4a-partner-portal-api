@@ -105,3 +105,29 @@ test('a running service keeps its place when its connections are cut, and stops 
     assert.equal(first.exitCode, 1);
     assert.match(first.output, /another instance of the service took over/);
 });
+
+test('the running service has stopped before another one that took its place begins', { timeout: 90_000 }, async (t) => {
+    const first = await run(EMPTY);
+    assert.ok(await first.healthy(), first.output);
+    const second = await run(EMPTY);
+    t.after(() => Promise.all([first.stop('SIGKILL'), second.stop('SIGKILL')]));
+    for (let i = 0; i < 100 && !/waiting until it stops/.test(second.output); i++) await wait(100);
+    // Only the lock connection of the first is cut, and it is slow to notice.
+    const [{ pid }] = await lockHolders();
+    first.kill('SIGSTOP');
+    await sql`SELECT pg_terminate_backend(${pid})`;
+    for (let i = 0; i < 500; i++) {
+        const [holder] = await lockHolders();
+        if (holder && holder.pid !== pid) break;
+        await wait(10);
+    }
+    first.kill('SIGCONT');
+    let over = false;
+    first.ended.then(() => { over = true; });
+    for (let i = 0; i < 100 && !over; i++) {
+        const answers = await second.healthy(50);
+        assert.ok(!answers || over, 'both run at once');
+    }
+    assert.equal(first.exitCode, 1);
+    assert.ok(await second.healthy(15_000), second.output);
+});
