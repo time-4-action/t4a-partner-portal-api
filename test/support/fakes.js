@@ -114,7 +114,7 @@ class Store {
                     variants: i.variants.map((x) => ({ sku: x.inventoryItem.sku, barcode: x.barcode, price: x.price, compareAtPrice: x.compareAtPrice }))
                 });
                 for (const x of i.variants) for (const q of x.inventoryQuantities) this.setLevel(`gid://shopify/InventoryItem/${x.inventoryItem.sku}`, q.locationId, q.quantity);
-                p.media = (i.files || []).map((f, n) => ({ id: `${p.id}/m${n}`, alt: f.alt, status: 'READY' }));
+                p.media = (world.picturesLater ? [] : i.files || []).map((f, n) => ({ id: `${p.id}/m${n}`, alt: f.alt, status: 'READY' }));
                 return { productSet: { product: { id: p.id, variants: { nodes: p.variants } }, userErrors: [] } };
             }
             case 'VariantsBulkCreate': {
@@ -133,6 +133,12 @@ const store = (shop) => { if (!stores.has(shop)) stores.set(shop, new Store()); 
 
 /* ── MetaKocka, PNV and feeds: set by the test ── */
 const world = { stock: [], pricelists: {}, csv: '', feeds: {}, ai: null, tokens: 0 };
+/*
+ * Also set by a test, and kept by `reset`:
+ *   before(method, url)  runs before every call and can hold it up
+ *   renewals             { shop: refresh token }, the only one Shopify still accepts for the shop
+ *   picturesLater        a created product gets its pictures only from the picture step
+ */
 
 function reset() {
     stores.clear();
@@ -143,6 +149,7 @@ const httpError = (status) => Object.assign(new Error(`Request failed with statu
 
 async function route(method, url, body, config) {
     let m;
+    await world.before?.(method, url);
     if ((m = /^https:\/\/([^/]+)\/admin\/api\/[^/]+\/graphql\.json$/.exec(url))) {
         const [, kind, op] = /^\s*(query|mutation)\s+(\w+)/.exec(body.query) || [];
         if (kind === 'mutation') {
@@ -152,6 +159,10 @@ async function route(method, url, body, config) {
         return { status: 200, headers: {}, data: { data: structuredClone(store(m[1]).run(op, body.variables)) } };
     }
     if ((m = /^https:\/\/([^/]+)\/admin\/oauth\/access_token$/.exec(url))) {
+        if (world.renewals && body.grant_type === 'refresh_token') {
+            if (world.renewals[m[1]] !== body.refresh_token) throw httpError(400);
+            world.renewals[m[1]] = `shprt_${world.tokens + 1}`;
+        }
         const n = ++world.tokens;
         outbound.push({ to: 'shopify-oauth', shop: m[1], grant: body.grant_type || 'code', clientId: body.client_id });
         return { status: 200, data: { access_token: `shpat_${n}`, refresh_token: `shprt_${n}`, expires_in: 3600, refresh_token_expires_in: 7776000, scope: 'read_products,write_products,read_publications' } };

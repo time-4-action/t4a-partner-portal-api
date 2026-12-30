@@ -226,4 +226,4 @@ const aiAnalytics = [{ _id: oid(1872), exportId: ID.setA, model: 'm', input_toke
 
 const seeds = { products, external_products, own_sources, external_import_runs, export_configs, exports: exports_, categories, ai_categorization_runs, aiAnalytics, activity_log, partner_activity, partner_notes, pnv_sync_runs, scheduler_state, shopify_app_registrations, shopify_connections, shopify_product_map, shopify_sync_jobs };
 
-module.exports = { seeds, ID, ALICE, BOB, SHOP_A, SHOP_B, SHOP_C, product, external, oid, d, baseConfig };
+module.exports = { seeds, ID, ALICE, BOB, SHOP_A, SHOP_B, SHOP_C, product, external, oid, d, baseConfig, ext, extVariant };

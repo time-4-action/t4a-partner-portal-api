@@ -1148,11 +1148,12 @@ async function linkVariantImages({ shop, token, op, prod, desired, counts, error
  *     Each variant is then (re)linked to its own image ({@link linkVariantImages}).
  *   - non-authoritative (create_then_handoff): media-less guard — only fill products that have
  *     NO media (the ones we created), never re-touch existing/partner media. Variants are
- *     linked once, at that fill.
+ *     linked once, at that fill. A product in `resumed` (its run was lost while creating it) that has
+ *     only our own pictures gets the missing ones and the links.
  *
  * Mutates `counts`/`errors`, marks stale targets.
  */
-async function pushImages({ connection, token, scopedProducts, matchInfoBySku, existingMap, counts, errors, staleSkus, unmatched, authoritative }) {
+async function pushImages({ connection, token, scopedProducts, matchInfoBySku, existingMap, counts, errors, staleSkus, unmatched, authoritative, resumed = new Set() }) {
     const shop = connection.shopDomain;
     const markStale = (parentCode, skus) => {
         for (const sku of skus) {
@@ -1206,8 +1207,9 @@ async function pushImages({ connection, token, scopedProducts, matchInfoBySku, e
             // Which of our images are already on the product (matched by the alt we stamped).
             const presentUrls = new Set(nodes.map((n) => n.alt).filter(Boolean));
 
+            const fillOn = !authoritative && resumed.has(op.parentCode) && nodes.every((n) => desired.has(n.alt));
             let toAdd;
-            if (!authoritative) {
+            if (!authoritative && !fillOn) {
                 // Fill only media-less products (created/handoff); never re-touch existing media.
                 toAdd = nodes.length === 0 ? op.images : [];
             } else {
@@ -1227,7 +1229,7 @@ async function pushImages({ connection, token, scopedProducts, matchInfoBySku, e
 
             // Gallery order + variant-image links: authoritative reconciles every run; handoff
             // only at its one-time fill (so created/filled products still get variant images).
-            if (authoritative || toAdd.length) {
+            if (authoritative || fillOn || toAdd.length) {
                 const settled = await settleMedia({ shop, token, op, firstLoad, addedNow: toAdd.length > 0, desired });
                 // Order is managed in portal_authoritative — a re-added image lands at the END
                 // of the gallery, so restore the catalogue order when it drifted.
@@ -2145,7 +2147,8 @@ async function runScopeTarget({ connection, token, job, scopedProducts, items, l
                 await pushImages({
                     connection, token, scopedProducts: imageProducts, matchInfoBySku, existingMap, counts, errors, staleSkus, unmatched,
                     // portal_authoritative re-adds images deleted in Shopify; handoff only fills new products.
-                    authoritative: connection.config.ownership === 'portal_authoritative'
+                    authoritative: connection.config.ownership === 'portal_authoritative',
+                    resumed: new Set(unfinished.map((u) => u.parentCode))
                 });
             }
         }
