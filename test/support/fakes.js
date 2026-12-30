@@ -36,10 +36,11 @@ const LOCATIONS = [
 const PUBLICATIONS = [{ id: 'gid://shopify/Publication/10', name: 'Online Store' }, { id: 'gid://shopify/Publication/11', name: 'Point of Sale' }];
 
 class Store {
-    constructor() { this.products = new Map(); this.levels = new Map(); }
+    constructor() { this.products = new Map(); this.levels = new Map(); this.born = new Map(); }
 
-    addProduct(key, { title = '', descriptionHtml = '', tags = [], status = 'ACTIVE', options = [], variants = [], media = [], publications = [] }) {
+    addProduct(key, { title = '', vendor = 'Fake shop', createdAt = new Date(), descriptionHtml = '', tags = [], status = 'ACTIVE', options = [], variants = [], media = [], publications = [] }) {
         const id = `gid://shopify/Product/${key}`;
+        this.born.set(id, { vendor, createdAt: createdAt.toISOString() });
         this.products.set(id, {
             id, title, descriptionHtml, tags, status, media, publications,
             options: options.map((o, i) => ({ id: `${id}/o${i}`, name: o.name, position: i + 1, optionValues: (o.values || []).map((v, j) => ({ id: `${id}/o${i}v${j}`, name: v.name || v })) })),
@@ -79,6 +80,10 @@ class Store {
             case 'Publications': return { publications: { nodes: PUBLICATIONS } };
             case 'ShopInfo': return { shop: { name: 'Fake shop', myshopifyDomain: 'fake.myshopify.com', currencyCode: 'EUR' } };
             case 'WebhookCreate': return { webhookSubscriptionCreate: ok };
+            case 'ProductMarks': return { nodes: v.ids.map((id) => {
+                const p = this.products.get(id);
+                return p ? { id, title: p.title, tags: p.tags, ...this.born.get(id), variantsCount: { count: p.variants.length }, variants: { nodes: p.variants.map(({ sku }) => ({ sku })) } } : null;
+            }) };
             case 'Nodes': case 'ProductContent': case 'VariantPrices': case 'ProductPublications': case 'ProductOptions': case 'ProductOptionValues': case 'InventoryItemLocations': return nodes();
             case 'VariantsByField': {
                 const terms = [...v.query.matchAll(/(sku|barcode):'((?:\\.|[^'])*)'/g)].map((m) => [m[1], m[2].replace(/\\(.)/g, '$1')]);
@@ -113,14 +118,16 @@ class Store {
             case 'Publish': this.products.get(v.id).publications.push(...v.input.map((x) => x.publicationId)); return { publishablePublish: ok };
             case 'Unpublish': return { publishableUnpublish: ok };
             case 'ProductSet': {
+                if (world.lose?.(v.input) === 'request') throw httpError(502);
                 if (world.refuse?.(v.input)) return { productSet: { product: null, userErrors: [{ message: 'Not allowed' }] } };
                 const i = v.input;
                 const p = this.addProduct(`new-${i.variants[0].inventoryItem.sku}`, {
-                    title: i.title, descriptionHtml: i.descriptionHtml, tags: i.tags, status: i.status, options: i.productOptions,
+                    title: i.title, vendor: i.vendor, descriptionHtml: i.descriptionHtml, tags: i.tags, status: i.status, options: i.productOptions,
                     variants: i.variants.map((x) => ({ sku: x.inventoryItem.sku, barcode: x.barcode, price: x.price, compareAtPrice: x.compareAtPrice }))
                 });
                 for (const x of i.variants) for (const q of x.inventoryQuantities) this.setLevel(`gid://shopify/InventoryItem/${x.inventoryItem.sku}`, q.locationId, q.quantity);
                 p.media = (world.picturesLater ? [] : i.files || []).map((f, n) => ({ id: `${p.id}/m${n}`, alt: f.alt, status: 'READY' }));
+                if (world.lose?.(v.input) === 'answer') throw httpError(502);
                 return { productSet: { product: { id: p.id, variants: { nodes: p.variants } }, userErrors: [] } };
             }
             case 'VariantsBulkCreate': {
@@ -145,6 +152,7 @@ const world = { stock: [], pricelists: {}, csv: '', feeds: {}, ai: null, tokens:
  *   renewals             { shop: refresh token }, the only one Shopify still accepts for the shop
  *   picturesLater        a created product gets its pictures only from the picture step
  *   refuse(input)        Shopify does not create this product
+ *   lose(input)          'request': the product is not made, 'answer': it is made; both answer with a 502
  *   refuseDeleted        no stock for the items of deleted products
  */
 

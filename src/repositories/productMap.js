@@ -65,6 +65,7 @@ const unfinishedOf = (connectionId, scopeId, parentCodes) => sql`${of(connection
 
 const listUnfinished = (connectionId) => unfinished.find(of(connectionId));
 const removeUnfinished = (connectionId, scopeId, parentCodes) => write(connectionId, (tx) => unfinished.remove(unfinishedOf(connectionId, scopeId, parentCodes), tx));
+const updateUnfinished = (connectionId, scopeId, parentCode, fields) => write(connectionId, (tx) => unfinished.updateCount(unfinishedOf(connectionId, scopeId, [parentCode]), fields, tx));
 const saveUnfinished = (connectionId, scopeId, products) => write(connectionId, async (tx) => {
     await unfinished.remove(unfinishedOf(connectionId, scopeId, products.map((p) => p.parentCode)), tx);
     await unfinished.insertMany(products.map((p) => ({ ...p, scopeId, connectionId: idOf(connectionId) })), tx);
@@ -77,5 +78,5 @@ const removeByConnection = (connectionId) => write(connectionId, async (tx) => {
 
 module.exports = {
     list, listByState, listByShopifyProducts, upsertMany, updateMany, updateBySkus, updateByParents, countByState, removeBySkus, removeByConnection,
-    listUnfinished, saveUnfinished, removeUnfinished
+    listUnfinished, saveUnfinished, updateUnfinished, removeUnfinished
 };

@@ -62,6 +62,7 @@ async function removeBySkus(connectionId, skus) {
 const unfinished = () => collection('shopify_unfinished_products');
 const listUnfinished = (connectionId) => unfinished().find({ connectionId: oid(connectionId) }).toArray();
 const removeUnfinished = (connectionId, scopeId, parentCodes) => unfinished().deleteMany({ connectionId: oid(connectionId), scopeId, parentCode: { $in: parentCodes } });
+const updateUnfinished = (connectionId, scopeId, parentCode, fields) => unfinished().updateMany({ connectionId: oid(connectionId), scopeId, parentCode }, { $set: fields });
 async function saveUnfinished(connectionId, scopeId, products) {
     await removeUnfinished(connectionId, scopeId, products.map((p) => p.parentCode));
     await unfinished().insertMany(products.map((p) => ({ ...p, scopeId, connectionId: oid(connectionId) })));
@@ -74,5 +75,5 @@ const removeByConnection = async (connectionId) => {
 
 module.exports = {
     list, listByState, listByShopifyProducts, upsertMany, updateMany, updateBySkus, updateByParents, countByState, removeBySkus, removeByConnection,
-    listUnfinished, saveUnfinished, removeUnfinished
+    listUnfinished, saveUnfinished, updateUnfinished, removeUnfinished
 };
