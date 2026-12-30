@@ -390,7 +390,6 @@ async function getCategoryNameForProductCode(productCode, exportId) {
 
         return categoryInfo ? categoryInfo.categoryName : null;
     } catch (error) {
-        if (database.isDatabaseFailure(error)) throw error;
         console.error(`Could not get category for product code "${productCode}" and exportId "${exportId}": ${error.message}`);
         return null;
     }
