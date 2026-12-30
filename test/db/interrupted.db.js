@@ -58,6 +58,9 @@ function load() {
         queue: loaded('services/shopify/shopifyQueue.service'), importer: loaded('services/external/externalImport.service'),
         connections: loaded('services/shopify/shopifyConnection.service'), pnv: loaded('services/pnv/pnvScheduler.service')
     };
+    // An import starts its push in the background.
+    const { syncConnectionsForFeed } = service.sync;
+    service.sync.syncConnectionsForFeed = (...args) => (service.feedPush = syncConnectionsForFeed(...args));
     for (const [name, repository] of Object.entries(repositories)) {
         if (name === 'database') continue;
         for (const [method, original] of Object.entries(repository)) {
@@ -255,8 +258,7 @@ const claim = () => service.connections.claimPendingConnection({
 const importFeed = async () => {
     const { ok, result, issues } = await service.importer.startImport('feed_p7', { trigger: 'manual' });
     assert.ok(ok, `${result} ${JSON.stringify(issues)}`);
-    // The push starts in the background.
-    for (let i = 0; i < 60 && !service.queue.isBusy(SHOP_A); i++) await wait(5);
+    await service.feedPush;
     await idle(SHOP_A);
 };
 
