@@ -1793,6 +1793,12 @@ async function pushNewProducts({ connection, token, scopedProducts, unmatched, m
 
     const created = [];
     const createdSkus = new Set();
+    const refused = [];
+    /** Shopify looked at it and said no, so there is nothing to finish. */
+    const refuse = (plan, userErrors) => {
+        refused.push(plan.product.code);
+        throw new Error(userErrors.map((e) => e.message).join('; '));
+    };
 
     await queue.mapWithConcurrency(plans, async (plan) => {
         try {
@@ -1804,7 +1810,7 @@ async function pushNewProducts({ connection, token, scopedProducts, unmatched, m
                 const input = buildProductSetInput(plan, exportConfig, locationId, priceOpts, nowMs, wantTags, variantOptionName, titlePrefix, review, connection.scopeId || null);
                 const data = await graphqlRequest(shop, token, PRODUCT_SET_MUTATION, { input, synchronous: true });
                 const ue = data?.productSet?.userErrors || [];
-                if (ue.length) throw new Error(ue.map((e) => e.message).join('; '));
+                if (ue.length) refuse(plan, ue);
                 productId = data.productSet.product.id;
                 variantNodes = data.productSet.product.variants.nodes;
             } else {
@@ -1813,7 +1819,7 @@ async function pushNewProducts({ connection, token, scopedProducts, unmatched, m
                     buildCreateVariantInput(plan, v, locationId, priceOpts, nowMs, variantOptionName));
                 const vData = await graphqlRequest(shop, token, VARIANTS_BULK_CREATE_MUTATION, { productId: plan.existingProductId, variants: variantInputs, strategy: 'DEFAULT' });
                 const vue = vData?.productVariantsBulkCreate?.userErrors || [];
-                if (vue.length) throw new Error(vue.map((e) => e.message).join('; '));
+                if (vue.length) refuse(plan, vue);
                 productId = plan.existingProductId;
                 variantNodes = vData.productVariantsBulkCreate.productVariants;
             }
@@ -1838,6 +1844,9 @@ async function pushNewProducts({ connection, token, scopedProducts, unmatched, m
             errors.push({ parentCode: plan.product.code, error: `create: ${e.message}` });
         }
     });
+
+    // Otherwise a listing the merchant makes later would be taken for ours.
+    if (refused.length) await productMap.clearUnfinished(connection._id, connection.scopeId, refused);
 
     // Created SKUs are no longer "needs attention".
     if (createdSkus.size) {

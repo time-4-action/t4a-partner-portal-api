@@ -3,7 +3,7 @@
  * Afterwards the same work runs once more, and the store and the records must look as if nothing had
  * happened: nothing created twice, nothing the merchant deleted back, no store cut off.
  *
- * Every step gets one of the faults in turn. `INTERRUPT=all` gives every step all of them (15 minutes;
+ * Every step gets the last two faults, and one of the others in turn. `INTERRUPT=all` gives every step all of them (15 minutes;
  * run it after a change to the sync or to src/db), `INTERRUPT=<fault>` gives every step that one.
  * `INTERRUPT_REAL_DB` names a container to stop and pause for real, for the time in `INTERRUPT_MS`.
  */
@@ -37,6 +37,8 @@ let service;
 let steps;
 let failAt = -1;
 let fault;
+/** Set by a fault that ends when the call it hit has given up. */
+let recover;
 
 async function step(name) {
     const mine = service;
@@ -63,7 +65,12 @@ function load() {
             const mine = service;
             repository[method] = async (...args) => {
                 await step(`${name}.${method}`);
-                const result = await original(...args);
+                const result = await original(...args).catch(async (error) => {
+                    const back = recover;
+                    recover = null;
+                    await back?.();
+                    throw error;
+                });
                 if (mine.dead) await new Promise(() => {});
                 return result;
             };
@@ -79,18 +86,24 @@ const comeBack = async () => {
 /** Second products with a code that is taken: every run writes one over the other. */
 const TWINS = new Set([product(12), product(15)]);
 
-/** What can happen at a step. `long`: the database is away for longer than a call waits. */
+/** What can happen at a step. In the last three the call at that step fails, however long it waits. */
 const FAULTS = {
     cut: async () => proxy.cut(),
     'lost commit': async () => proxy.loseNextCommit(),
     stopped: async () => { if (container) docker('stop', '-t', '1'); else proxy.goAway(); realTimeout(() => (container ? docker('start') : proxy.comeBack()), OUTAGE_MS); },
     paused: async () => { if (container) docker('pause'); else proxy.pause(); realTimeout(comeBack, OUTAGE_MS); },
     'stopped for long': async () => { process.env.DATABASE_WAIT_MS = '60'; proxy.goAway(); realTimeout(() => proxy.comeBack(), 400); },
+    'given up on': async () => {
+        process.env.DATABASE_WAIT_MS = '60';
+        proxy.goAway();
+        recover = async () => { process.env.DATABASE_WAIT_MS = '5000'; await proxy.comeBack(); };
+    },
     killed: async () => { service.dead = true; service.killed(); }
 };
 
 async function reset() {
     failAt = -1;
+    recover = null;
     process.env.DATABASE_WAIT_MS = container ? '30000' : '5000';
     proxy.disarm();
     await comeBack().catch(() => {});
@@ -103,6 +116,7 @@ async function reset() {
     fakes.outbound.length = 0;
     Object.assign(fakes.world, {
         picturesLater: true,
+        refuse: null,
         ai: ({ messages }) => ({ results: codesIn(messages).map((code) => ({ code, catId: ID.catFoil })) }),
         before: async (method, url) => { if (/myshopify\.com/.test(url)) await step(`${method} ${url.replace(/^https:\/\/[^/]+\/admin\//, '')}`); }
     });
@@ -300,12 +314,14 @@ function differences(got, want, at = '') {
 /** Faults a call waits out, so that the work itself does not even fail. */
 const SHORT = new Set(['cut', 'lost commit', 'stopped', 'paused']);
 const wanted = process.env.INTERRUPT;
+const ALWAYS = new Set(['given up on', 'killed']);
 for (const [title, work] of Object.entries(WORK)) {
     test(title, { timeout: 3_600_000 }, async (t) => {
         const calm = await round(work, 'cut', -1);
         assert.equal(calm.error, undefined, calm.error?.stack);
         const twice = calm.result.created.filter((sku, i, all) => all[i - 1] === sku);
         assert.deepEqual(twice, []);
+        assert.equal(calm.result.unfinished, 0);
         t.diagnostic(`${calm.seen.length} steps: ${calm.seen.join(' ')}`);
         const names = Object.keys(FAULTS).filter((name) => !work.not?.includes(name) && (!container || ['stopped', 'paused'].includes(name)));
         const applies = (name, what) => {
@@ -317,8 +333,8 @@ for (const [title, work] of Object.entries(WORK)) {
             await t.test(name, async () => {
                 const wrong = [];
                 for (const [at, what] of calm.seen.entries()) {
-                    const possible = names.filter((n) => applies(n, what));
-                    if (!possible.includes(name) || (!wanted && !/^(POST|GET|DELETE) /.test(what) && possible[at % possible.length] !== name)) continue;
+                    const inTurn = names.filter((n) => applies(n, what) && !ALWAYS.has(n));
+                    if (!applies(name, what) || (!wanted && !ALWAYS.has(name) && inTurn[at % inTurn.length] !== name)) continue;
                     const { error, result } = await round(work, name, at);
                     const found = differences(result, calm.result);
                     if (SHORT.has(name) && error) found.unshift(`it failed: ${error.message}`);
@@ -329,3 +345,15 @@ for (const [title, work] of Object.entries(WORK)) {
         }
     });
 }
+
+test('a listing Shopify refused is not finished later, when the merchant has made one of his own', async () => {
+    await reset();
+    await storeWithNews();
+    fakes.world.refuse = (input) => /NEW-1/.test(JSON.stringify(input.variants));
+    await push();
+    assert.equal((await service.db.sql`SELECT 1 FROM shopify_unfinished_products`).length, 0);
+    const own = fakes.store(SHOP_A).addProduct('MINE', { title: 'Mine', status: 'DRAFT', variants: [{ sku: 'NEW-1-S', price: '1.00', compareAtPrice: '9.00' }, { sku: 'NEW-1-L', price: '1.00' }] });
+    fakes.world.refuse = null;
+    await push();
+    assert.deepEqual([own.title, own.publications ?? [], own.media ?? []], ['Mine', [], []]);
+});

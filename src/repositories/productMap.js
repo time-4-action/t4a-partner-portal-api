@@ -61,7 +61,7 @@ const removeBySkus = async (connectionId, skus) => (await write(connectionId, (t
 /* ── Listings that are being created ── */
 
 const unfinishedOf = (connectionId, scopeId, parentCodes) => sql`${of(connectionId)}
-    AND doc -> 'scopeId' = ${json(scopeId)} AND doc ->> 'parentCode' = ANY(${texts(parentCodes)})`;
+    AND doc -> 'scopeId' = ${json(scopeId)} AND doc ->> 'parentCode' = ANY(${texts(parentCodes.map(String))})`;
 
 const listUnfinished = (connectionId) => unfinished.find(of(connectionId));
 const removeUnfinished = (connectionId, scopeId, parentCodes) => write(connectionId, (tx) => unfinished.remove(unfinishedOf(connectionId, scopeId, parentCodes), tx));

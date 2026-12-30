@@ -108,6 +108,7 @@ class Store {
             case 'Publish': this.products.get(v.id).publications.push(...v.input.map((x) => x.publicationId)); return { publishablePublish: ok };
             case 'Unpublish': return { publishableUnpublish: ok };
             case 'ProductSet': {
+                if (world.refuse?.(v.input)) return { productSet: { product: null, userErrors: [{ message: 'Not allowed' }] } };
                 const i = v.input;
                 const p = this.addProduct(`new-${i.variants[0].inventoryItem.sku}`, {
                     title: i.title, descriptionHtml: i.descriptionHtml, tags: i.tags, status: i.status, options: i.productOptions,
@@ -138,6 +139,7 @@ const world = { stock: [], pricelists: {}, csv: '', feeds: {}, ai: null, tokens:
  *   before(method, url)  runs before every call and can hold it up
  *   renewals             { shop: refresh token }, the only one Shopify still accepts for the shop
  *   picturesLater        a created product gets its pictures only from the picture step
+ *   refuse(input)        Shopify does not create this product
  */
 
 function reset() {
