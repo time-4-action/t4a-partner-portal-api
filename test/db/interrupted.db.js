@@ -110,6 +110,7 @@ async function reset() {
     process.env.DATABASE_WAIT_MS = container ? '30000' : '5000';
     proxy.disarm();
     await comeBack().catch(() => {});
+    if (service) service.dead = true;
     await service?.db.close();
     load();
     steps = [];
